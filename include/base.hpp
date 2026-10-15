@@ -72,6 +72,12 @@ template<typename... Args>
 class signal : public sigbase {
     friend class object;
 
+    // A parameterless signal is written signal<>; signal<void> is not a valid
+    // instantiation (there is no std::tuple<void>). Catch it here so the user
+    // gets this message instead of "invalid parameter type 'void'".
+    static_assert(!(sizeof...(Args) == 1 && std::is_same_v<std::tuple<Args...>, std::tuple<void>>),
+        "scl2::event::signal: use signal<> for a signal with no arguments, not signal<void>");
+
     using arg_tuple = std::tuple<Args...>;
 
 public:
