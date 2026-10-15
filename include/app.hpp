@@ -14,6 +14,7 @@ namespace event {
 namespace fs = std::filesystem;
 
 class object;
+class event;
 
 class application {
     friend class object;

@@ -2,6 +2,7 @@
 #include "base.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -34,7 +35,7 @@ struct application_impl {
 
 std::atomic<application*> application::s_instance{ nullptr };
 
-application::application(int argc, char **argv)
+application::application([[maybe_unused]] int argc, [[maybe_unused]] char **argv)
 {
     if (s_instance.load()) {
         throw std::runtime_error("Only one instance of application is allowed.");
@@ -44,7 +45,7 @@ application::application(int argc, char **argv)
     owner_tid = std::this_thread::get_id();
 }
 
-application::application(int argc, wchar_t **argv)
+application::application([[maybe_unused]] int argc, [[maybe_unused]] wchar_t **argv)
 {
     if (s_instance.load()) {
         throw std::runtime_error("Only one instance of application is allowed.");
@@ -66,12 +67,14 @@ application::application()
 
 application::~application()
 {
-    delete m_impl;
+    // The application must be destroyed on the thread that owns it; anything
+    // else would race with a running loop. A destructor cannot report that, so
+    // this is a debug assertion rather than an exception.
+    assert(owner_tid == std::this_thread::get_id());
+
+    delete application_impl::p(m_impl);
     m_impl = nullptr;
     s_instance.store(nullptr);
-    if (owner_tid != std::this_thread::get_id()) {
-        throw std::runtime_error("Destrction of application in different thread");
-    }
 }
 
 int application::run()

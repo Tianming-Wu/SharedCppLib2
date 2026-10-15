@@ -183,7 +183,7 @@ public:
     virtual std::string_view objectName() const { return "object"; }
 
     // Event handling, override this to handle events.
-    virtual void onEvent(event* e) {}
+    virtual void onEvent([[maybe_unused]] event* e) {}
     
     void onDispatch(event* e);
 
@@ -192,7 +192,7 @@ public:
     // use installEventFilter to install this object as a filter to another object.
     // return true to filter, false to let it pass through.
     // You can process the event and also not filter it. Feel free to do so.
-    virtual bool eventFilter(event* e) { return false; }
+    virtual bool eventFilter([[maybe_unused]] event* e) { return false; }
 
     void addChild(object* child) { child->setParent(this); }
 
