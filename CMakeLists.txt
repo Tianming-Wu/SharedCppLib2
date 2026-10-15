@@ -32,24 +32,25 @@ endif()
 find_package(SharedCppLib2 REQUIRED)
 
 # ── the library ───────────────────────────────────────────────────────────
-add_library(scl2event STATIC src/app.cpp src/base.cpp)
-add_library(SCL2EventSubsystem::scl2event ALIAS scl2event)
+add_library(core STATIC src/app.cpp src/base.cpp)
+add_library(scl2event::core ALIAS core)
 
-target_link_libraries(scl2event PRIVATE SharedCppLib2::platform)
+target_link_libraries(core PRIVATE SharedCppLib2::platform)
 
-target_include_directories(scl2event PUBLIC
+target_include_directories(core PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )
 
 # ── install / find_package support ────────────────────────────────────────
-# The headers are installed inside the SharedCppLib2 header tree, so a consumer
-# includes them as <SharedCppLib2/event/app.hpp>.
+# A target is named after the module; the namespace supplies the prefix
+# (scl2event::core). The headers go inside the SharedCppLib2 header tree, so a
+# consumer includes them as <SharedCppLib2/event/app.hpp>.
 set(SCL2EVENT_HEADERDIR "${CMAKE_INSTALL_INCLUDEDIR}/SharedCppLib2/event")
-set(SCL2EVENT_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/SCL2EventSubsystem")
+set(SCL2EVENT_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/scl2event")
 
-install(TARGETS scl2event
-    EXPORT SCL2EventSubsystemTargets
+install(TARGETS core
+    EXPORT scl2eventTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -61,27 +62,27 @@ install(DIRECTORY include/
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h"
 )
 
-install(EXPORT SCL2EventSubsystemTargets
-    FILE SCL2EventSubsystemTargets.cmake
-    NAMESPACE SCL2EventSubsystem::
+install(EXPORT scl2eventTargets
+    FILE scl2eventTargets.cmake
+    NAMESPACE scl2event::
     DESTINATION ${SCL2EVENT_CMAKEDIR}
 )
 
 configure_package_config_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SCL2EventSubsystemConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/SCL2EventSubsystemConfig.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/scl2eventConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/scl2eventConfig.cmake"
     INSTALL_DESTINATION ${SCL2EVENT_CMAKEDIR}
 )
 
 write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/SCL2EventSubsystemConfigVersion.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/scl2eventConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
 
 install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/SCL2EventSubsystemConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/SCL2EventSubsystemConfigVersion.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/scl2eventConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/scl2eventConfigVersion.cmake"
     DESTINATION ${SCL2EVENT_CMAKEDIR}
 )
 
