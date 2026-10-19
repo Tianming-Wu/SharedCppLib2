@@ -21,11 +21,8 @@ class event;
 
 // Empty base of signal<>. signal is a class template, so connections and
 // callers need a non-template type to hold a pointer to it; a base pointer is
-// nicer than void*. A signal is not an object: it is just a member of its
-// owner, and its identity is given by the owner pointer plus the member pointer
-// used at connect time.
-class sigbase {
-};
+// nicer than void*.
+class sigbase {};
 
 // Type-erased identity of a slot, used to match a connection on disconnect.
 // A slot is normally a pointer to a member function, which is not convertible
@@ -179,7 +176,7 @@ protected:
 
 class object {
 public:
-    object(object* parent = nullptr);
+    explicit object(object* parent = nullptr);
     virtual ~object();
 
     object* parent() const { return m_parent; }
@@ -311,7 +308,7 @@ private:
 
 class event : public object {
 public:
-    event(object* parent = nullptr) : object(parent) {}
+    explicit event(object* parent = nullptr) : object(parent) {}
 
 
     virtual std::string_view friendlyName() const override { return "event"; }
