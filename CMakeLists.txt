@@ -32,7 +32,7 @@ endif()
 find_package(SharedCppLib2 REQUIRED)
 
 # ── the library ───────────────────────────────────────────────────────────
-add_library(core STATIC src/app.cpp src/base.cpp src/thread.cpp)
+add_library(core STATIC src/app.cpp src/base.cpp src/timer.cpp src/thread.cpp)
 add_library(scl2event::core ALIAS core)
 
 target_link_libraries(core PRIVATE SharedCppLib2::platform)

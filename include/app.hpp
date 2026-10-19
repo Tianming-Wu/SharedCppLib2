@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <memory>
 #include <functional>
 
 namespace scl2 {
@@ -33,9 +35,20 @@ public:
 
     static void dispatchEvent(event* e);
 
-    // Run a callable on the application thread during the next tick().
-    // Thread-safe; this is how signals deliver to their slots.
+    /// Runs `task` on the application thread during the next tick(). Thread-safe.
     static void post(std::function<void()> task);
+
+    /// Runs `task` on the application thread at or after `due`; an expired `guard`
+    /// drops it. Thread-safe.
+    static void postAt(std::chrono::steady_clock::time_point due,
+                       std::weak_ptr<void> guard,
+                       std::function<void()> task);
+
+    /// Runs `task` on the application thread at or after `due`. Thread-safe.
+    static void postAt(std::chrono::steady_clock::time_point due, std::function<void()> task)
+    {
+        postAt(due, std::weak_ptr<void>{}, std::move(task));
+    }
 
     // static tool functions that does not involve the application instance
 
