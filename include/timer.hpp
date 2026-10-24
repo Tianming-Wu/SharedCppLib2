@@ -7,6 +7,15 @@
 namespace scl2::event {
 
 
+/// The wall-clock boundaries a timer can fire on.
+enum class timer_alignment {
+    none,
+    second,   ///< every second
+    minute,   ///< every minute, at :00.000
+    hour,     ///< every hour, at :00:00.000
+    day,      ///< every day, at local midnight
+};
+
 /// A repeating or one-shot timer.
 ///
 /// Firing happens during tick(), on the application thread, and `timeout` is
@@ -36,6 +45,17 @@ public:
     void setFixedRate(bool fixedRate) { m_fixedRate = fixedRate; }
     bool isFixedRate() const { return m_fixedRate; }
 
+    /// Fires on every boundary of `align` instead of every interval, never before
+    /// the boundary and never for a boundary missed while the loop was busy.
+    /// The wall clock is re-checked at least once a second, so a changed system
+    /// time re-aligns the timer. Setting this on a running timer restarts it.
+    void setAlignment(timer_alignment align);
+    timer_alignment alignment() const { return m_alignment; }
+
+    /// @return the first boundary of `align` strictly after `from`, local time.
+    static std::chrono::system_clock::time_point nextBoundary(
+        std::chrono::system_clock::time_point from, timer_alignment align);
+
     /// Starts the timer; calling this while active restarts it.
     void start();
     void start(duration_t interval);
@@ -43,7 +63,8 @@ public:
 
     bool isActive() const { return static_cast<bool>(m_armed); }
 
-    /// @return the due time of the next firing.
+    /// @return when the next firing is currently expected; for an aligned timer
+    /// this is the current sleep target, at most a second ahead.
     time_point_t deadline() const { return m_deadline; }
 
     /// Fires once after `interval` and deletes the timer.
@@ -66,13 +87,16 @@ public:
 
 private:
     void arm();
+    void fire(const std::weak_ptr<void>& guard);
 
     duration_t m_interval{0};
     time_point_t m_deadline{};
+    std::chrono::system_clock::time_point m_wallTarget{};
 
     bool m_singleShot = false;
     bool m_fixedRate = true;
     bool m_deleteWhenFired = false;
+    timer_alignment m_alignment = timer_alignment::none;
 
     /// Non-null while armed; the queued firing holds only a weak reference.
     std::shared_ptr<void> m_armed;
