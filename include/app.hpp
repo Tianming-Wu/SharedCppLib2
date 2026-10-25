@@ -18,6 +18,15 @@ namespace fs = std::filesystem;
 class object;
 class event;
 
+// What the platform waits on: a HANDLE on Windows, a descriptor elsewhere.
+#ifdef _WIN32
+using native_handle = void*;
+inline constexpr native_handle no_handle = nullptr;
+#else
+using native_handle = int;
+inline constexpr native_handle no_handle = -1;
+#endif
+
 class application {
     friend class object;
 
@@ -50,6 +59,11 @@ public:
         postAt(due, std::weak_ptr<void>{}, std::move(task));
     }
 
+    /// Waits on `handle` while the loop is idle, and runs `onReady` on the
+    /// application thread once it signals. At most 63 handles at a time.
+    /// @return a token; the registration ends when it is released. Thread-safe.
+    static std::shared_ptr<void> watch(native_handle handle, std::function<void()> onReady);
+
     // static tool functions that does not involve the application instance
 
     static fs::path applicationPath();
@@ -64,6 +78,7 @@ protected:
     static application* instance();
 
     void tick();
+    void waitForWork();
 
     static void registerDestroyLater(object* obj);
     static void unregisterDestroyLater(object* obj);
