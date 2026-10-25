@@ -31,36 +31,26 @@ endif()
 # If you want the fetch to be automatic, see https://github.com/Tianming-Wu/SharedCppLib2/tree/main/doc/cmake/autofetch.md
 find_package(SharedCppLib2 REQUIRED)
 
-# ── the library ───────────────────────────────────────────────────────────
-add_library(core STATIC src/app.cpp src/base.cpp src/timer.cpp src/thread.cpp)
-add_library(scl2event::core ALIAS core)
-
-target_link_libraries(core PRIVATE SharedCppLib2::platform)
-
-target_include_directories(core PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-)
-
-# ── install / find_package support ────────────────────────────────────────
-# A target is named after the module; the namespace supplies the prefix
-# (scl2event::core). The headers go inside the SharedCppLib2 header tree, so a
-# consumer includes them as <SharedCppLib2/event/app.hpp>.
+# ── layout ────────────────────────────────────────────────────────────────
+# core/  the loop itself: application, object, signal, timer, thread
+# utils/ built on the loop but not the loop: watchers and the like
+# ui/    the bridge to the GUI library
+#
+# A module owns its target and its install rules. The headers go inside the
+# SharedCppLib2 header tree, so a consumer includes them as
+# <SharedCppLib2/event/app.hpp>.
 set(SCL2EVENT_HEADERDIR "${CMAKE_INSTALL_INCLUDEDIR}/SharedCppLib2/event")
 set(SCL2EVENT_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/scl2event")
 
-install(TARGETS core
-    EXPORT scl2eventTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
+# The libraries sit in their own directory, beside lib/scl2 and lib/scl2ext.
+set(SCL2EVENT_LIBDIR "${CMAKE_INSTALL_LIBDIR}/scl2event")
 
-install(DIRECTORY include/
-    DESTINATION ${SCL2EVENT_HEADERDIR}
-    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h"
-)
+add_subdirectory(core)
+add_subdirectory(utils)
+add_subdirectory(ui)
+
+# The umbrella header, which pulls in what a program usually wants.
+install(FILES include/evs.hpp DESTINATION ${SCL2EVENT_HEADERDIR})
 
 install(EXPORT scl2eventTargets
     FILE scl2eventTargets.cmake
