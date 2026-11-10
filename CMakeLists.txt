@@ -160,6 +160,8 @@ add_library(i18n STATIC src/i18n.cpp)
 add_library(yaml STATIC src/yaml.cpp)
 add_library(bitmap STATIC src/bitmap.cpp)
 add_library(qrcode STATIC src/qrcode.cpp)
+# barcode 只产出 1-bit 矩阵，和其它码制模块一样画在 bitmap 上
+add_library(barcode STATIC src/barcode.cpp)
 # png 依赖 bitmap（像素容器）、zlib（IDAT 就是 zlib 流）、crc32（块校验）
 add_library(png STATIC src/png.cpp)
 
@@ -263,13 +265,15 @@ foreach(target
     regexfilter logc sha256 sha512 sha1 crc32 arguments ini abstract
     xml keydb perm condition datauri json toml i18n yaml aes settings
     fileio file resourced uri zlib
-    bitmap qrcode png xkeydb
+    bitmap qrcode barcode png xkeydb
 )
     target_link_libraries(${target} PUBLIC basic)
 endforeach()
 
 # qrcode 依赖 bitmap（调用 bitmap<bool> 的成员实现）
 target_link_libraries(qrcode PUBLIC bitmap)
+# barcode 同理：产出的就是 bitmap_1c
+target_link_libraries(barcode PUBLIC bitmap)
 
 # png 在 bitmap 上工作，并且自己调 zlib / crc32
 target_link_libraries(png PUBLIC bitmap zlib crc32)
@@ -306,7 +310,7 @@ set(TARGET_LIST
     console aes keydb types condition filesystem datauri json toml i18n yaml settings
     fileio file resourced uri pipe serial
     network_core network_dns network_tcp network_udp network_http network_io network_ws
-    bitmap qrcode zlib png xkeydb
+    bitmap qrcode barcode zlib png xkeydb
 )
 
 # 安装目标

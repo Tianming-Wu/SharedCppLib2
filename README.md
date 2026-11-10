@@ -63,6 +63,7 @@ I still tried to make the API design as good (friendly, easy-to-use) as possible
 - **[`serial`](doc/serial.md)** - Serial ports as a stream: line settings, timeouts, modem lines, Windows and POSIX
 - **`xml`** - XML parsing and serialization library (in development) (Warning: Though the module is basically functional, some functions are yet unsafe and cause crashes.)
 - **[`bitmap`](doc/bitmap.md)** - Pixel bitmap container with drawing support (BMP I/O)
+- **[`barcode`](doc/barcode.md)** - Linear barcode encoders (Code 39, Code 128, EAN-13 / UPC-A / EAN-8 with guard bars)
 - **[`qrcode`](doc/qrcode.md)** - QR Code encoder (Reed-Solomon error correction)
 - **[`png`](doc/png.md)** - PNG image codec (decode + encode) working on `bitmap<rgba8>`
 - **[`xkeydb`](doc/xkeydb.md)** - File-backed key-value database (`variant` values, optional compression, integrity check and encryption)

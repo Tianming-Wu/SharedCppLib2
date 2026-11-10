@@ -62,6 +62,7 @@ Other languages: [English](README.md)
 - **[`serial`](doc/zh_CN/serial.md)** - 串口作为一条流：线路参数、超时、调制解调器线，Windows 与 POSIX
 - **`xml`** - XML 解析和序列化库（开发中）（警告：虽然模块基本功能正常，但某些函数尚不安全，可能导致崩溃。）
 - **[`bitmap`](doc/zh_CN/bitmap.md)** - 像素位图容器与绘制支持（BMP 读写）
+- **[`barcode`](doc/zh_CN/barcode.md)** - 一维条码编码器（Code 39、Code 128、EAN-13 / UPC-A / EAN-8，含护线）
 - **[`qrcode`](doc/zh_CN/qrcode.md)** - 二维码编码器（Reed-Solomon 纠错）
 - **[`png`](doc/zh_CN/png.md)** - PNG 图像编解码器（解码 + 编码），工作在 `bitmap<rgba8>` 上
 - **[`xkeydb`](doc/zh_CN/xkeydb.md)** - 绑定文件的键值数据库（值用 `variant`，可选压缩、校验与加密）
