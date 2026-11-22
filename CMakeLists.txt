@@ -438,3 +438,11 @@ install(FILES
 )
 
 endif()   # NOT SCL2_EVENT_SUBSYSTEM
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    option(BUILD_TESTING "Build SharedCppLib2 tests" OFF)
+    if(BUILD_TESTING)
+        enable_testing()
+        add_subdirectory(test)
+    endif()
+endif()

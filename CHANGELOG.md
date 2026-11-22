@@ -3,6 +3,7 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Added an opt-in CTest suite for the library. Configure a standalone build with `-DBUILD_TESTING=ON` to build the tests, then run `ctest`. Tests are disabled by default.
 - New: `barcode` — linear barcode encoders: Code 39, Code 128 and the EAN / UPC family (EAN-13, UPC-A, EAN-8) produce `bitmap_1c` through the same two levels as `qrcode` (`elements()` gives the modules as bar / space runs, `generate()` renders them with a module width, a height and a quiet zone); an element carries a guard flag, so the EAN marker bars are drawn taller than the data bars by `options::guard_extension` — the space the human-readable digits go in. The text itself is left to the caller, since the library has no font renderer.
 - New: `settings` — an application's settings as one object bound to one file: keys are paths (`window/width`), `get<T>()` falls back to a default for a value that is missing or unreadable, and `set_default()` fills a key only when it holds nothing. The file is JSON, TOML, INI or an `xkeydb` database, chosen from its extension; JSON and TOML files keep their own text, so a save changes only what was edited, and `xkeydb` files can be encrypted.
 - New: `serial` — one open serial port as a `scl2::basic_iostream`: line settings, read and write timeouts, modem lines, purge and break, with the Windows COMM API and POSIX termios behind one header that names no platform type.
