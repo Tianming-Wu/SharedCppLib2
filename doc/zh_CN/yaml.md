@@ -23,11 +23,7 @@ target_link_libraries(target SharedCppLib2::yaml)
 
 ## 描述
 
-`yaml` 为 SharedCppLib2 提供了 YAML 1.2 解析功能。它支持基于行的流式解析器，并通过特性标志逐步引入完整的 YAML 规范。
-
-> [!WARNING]
-> 该模块处于早期开发阶段（v0.1.0）。目前实现了块式映射和序列、标量、注释、锚点（`&`、`*`）以及双引号转义。流式风格（`{}`、`[]`）、标签（`!!`）和多文档流尚未支持，但已在特性标志系统中预留了设计。
->
+该模块使用基于行的解析器，支持 YAML 1.2 的部分语法。已支持的语法及限制见 `yaml.hpp` 中的 `FEATURE_SUPPORT` 标记。
 
 
 ### 独立导入
@@ -93,11 +89,10 @@ std::string yaml = doc.toString(cfg);
 
 ### 特性标志
 
-控制解析器接受哪些 YAML 特性：
+通过 `features::anchors` 控制锚点和别名解析。其他标志为预留项，目前不影响解析。
 
 ```cpp
 scl2::yaml::features feat;
-feat.comments   = false;  // 禁用 # 注释
 feat.anchors    = false;  // 禁用 &/*
 
 auto doc = scl2::yaml::document::fromString(input, feat);
@@ -181,11 +176,11 @@ static document fromString(const std::string& input, features feat = {});
 
 ### features
 
-控制解析器接受哪些 YAML 特性。直接在 `parser` 实例上设置，或传递给 `fromStream`/`fromString`。
+通过 `features::anchors` 控制锚点和别名解析。其他标志为预留项，目前不影响解析。
 
 ```cpp
 struct features {
-    bool comments   = true;   // # 行注释
+    bool comments   = true;   // Reserved
     bool multi_line = true;   // | 和 > 标量块（尚未实现）
     bool anchors    = true;   // &anchor 和 *alias
     bool tags       = false;  // !!type 标签（尚未实现）

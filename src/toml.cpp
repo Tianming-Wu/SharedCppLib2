@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#ifdef __ANDROID__
+#include <sstream>
+#include <locale>
+#endif
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -704,8 +708,17 @@ private:
         tok.erase(std::remove(tok.begin(), tok.end(), '_'), tok.end());
         if (has_dot || has_exp) {
             double d = 0;
+#ifdef __ANDROID__
+            // NDK libc++ does not yet provide floating-point from_chars.
+            // A classic-locale stream retains TOML's dot regardless of device locale.
+            std::istringstream input(tok);
+            input.imbue(std::locale::classic());
+            input >> std::noskipws >> d;
+            if (input.fail() || !input.eof()) throw error("invalid float");
+#else
             const auto [p, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), d);
             if (ec != std::errc()) throw error("invalid float");
+#endif
             return toml_value(d);
         }
         long long i = 0;

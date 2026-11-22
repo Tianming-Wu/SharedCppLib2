@@ -3,7 +3,24 @@
 
     [SCL_MODULE_STANDARD_SUPPORT]
     YAML_STANDARD: YAML 1.2 (https://yaml.org/spec/1.2/spec.html)
-    FULL_FEATURED: NO
+    FEATURE_SUPPORT: {
+        block_mappings: supported (string keys)
+        block_sequences: supported
+        flow_sequences: unsupported ([])
+        flow_mappings: unsupported ({})
+        block_scalars: unsupported (literal |, folded >, chomping and indentation indicators)
+        multiline_quoted_scalars: unsupported
+        single_quoted_scalars: partial (doubled quote escaping is unsupported)
+        double_quoted_scalars: partial (single-line values and a subset of escapes)
+        implicit_scalar_types: partial (decimal numbers, null, booleans including yes/no and on/off)
+        comments: supported (discarded on parse; features::comments is currently ignored)
+        anchors_and_aliases: partial (parser resolves aliases; export does not preserve anchor declarations)
+        complex_mapping_keys: unsupported
+        explicit_tags: unsupported (! and !!)
+        directives: unsupported (%YAML and %TAG)
+        document_markers: unsupported (--- and ...)
+        multi_document_streams: unsupported
+    }
 
     [SCL_STANDALONE_MODULE]
     version: 0.2.0
@@ -56,13 +73,13 @@ struct alias_ref {
     bool operator==(const alias_ref& other) const { return name == other.name; }
 };
 
-// ---- Feature flags (add new ones as features are implemented) ----
+// Parser options and reserved flags. See FEATURE_SUPPORT above for syntax coverage.
 struct features {
-    bool comments      = true;   // # line comments
-    bool multi_line    = true;   // | and > scalar blocks
+    bool comments      = true;   // Reserved: comments are always stripped.
+    bool multi_line    = true;   // Reserved: | and > scalar blocks are unsupported.
     bool anchors       = true;   // &anchor and *alias
-    bool tags          = false;  // !!type tags
-    bool multi_doc     = false;  // --- / ... document separators
+    bool tags          = false;  // Reserved: explicit tags are unsupported.
+    bool multi_doc     = false;  // Reserved: document separators are unsupported.
 };
 
 class value {
@@ -162,7 +179,7 @@ public:
 
     // pointer
 
-    type type() const;
+    scl2::yaml::type type() const;
 
     bool operator==(const value& other) const;
     bool operator!=(const value& other) const { return !(*this == other); }

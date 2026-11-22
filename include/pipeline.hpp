@@ -1,6 +1,16 @@
 /*
-    Pipeline utils in SharedCppLib2, 2025.05.13, version 0.1
-    Currently, only linux supported.
+    Pipeline module for SharedCppLib2
+    Tianming Wu <github.com/Tianming-Wu> 2025.05.13
+
+    This module is header-only.
+
+    Currently, only linux is supported.
+
+    This module provides a simple interface for a line-based pipeline
+    message transfer. It ensures the user only get full lines.
+
+    Splitter `\r` and `\n` are supported.
+
 */
 #pragma once
 
