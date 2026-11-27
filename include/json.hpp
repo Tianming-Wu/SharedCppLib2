@@ -12,6 +12,18 @@
 
     Also check jbt if you want some even more compact storage of json data.
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    JSON_STANDARD: RFC 8259
+    FEATURE_SUPPORT: {
+        value_types: supported (including scalar roots)
+        unicode_escapes: supported (including surrogate pairs)
+        numbers: partial (int64 and double; large integers may lose precision)
+        duplicate_object_keys: first value retained
+        complete_input_validation: partial (text after the first value is ignored)
+        comments: extension (SCL2_JSON_ENABLE_COMMENTS)
+        binary_and_data_uri_strings: extension (SCL2_JSON_ENABLE_EXTENSIONS)
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 1.12.1
     cpp_generation: cxx17 - cxx23

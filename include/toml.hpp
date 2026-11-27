@@ -33,6 +33,18 @@
     remembers the order of the file is what a round trip needs. That makes this module standalone
     but for `ordered_map`.
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    TOML_STANDARD: TOML 1.0
+    FEATURE_SUPPORT: {
+        strings: supported (basic, literal and multiline)
+        numbers_and_booleans: supported (int64, double including inf and nan, bool)
+        date_and_time: partial (stored as source text, without calendar validation)
+        arrays_and_tables: supported (including dotted keys and arrays of tables)
+        original_formatting: preserved for unmodified source regions
+        multiline_inline_tables: extension
+        strict_validation: partial (including permissive numeric and inline-table syntax)
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.3.0
     cpp_generation: cxx17 - cxx23

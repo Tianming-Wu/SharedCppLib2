@@ -3,6 +3,8 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Added delimiter-based message framing for byte streams. A framer can consume chunks directly or read from a stream such as `serial` through `framing::poll()`. Removed the legacy `pipeline.hpp` command-output splitter.
+- Documented standard support and limitations in the JSON, JSON2, TOML, XML and XML2 headers.
 - Fixed TOML floating-point parsing on Android NDK builds that lack floating-point `std::from_chars`.
 - Documented YAML syntax support and reserved parser flags in `yaml.hpp`. Qualified the return type of `yaml::value::type()` for compiler compatibility.
 - Added `scl2::Direction` for horizontal and vertical axes and the four cardinal directions.

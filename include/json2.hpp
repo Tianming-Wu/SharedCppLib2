@@ -29,6 +29,17 @@
       - path queries / JSON Pointer, reformatting (indentation inference), a pretty printer
         beyond what the source already had, and the bytearray dump/load integration.
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    JSON_STANDARD: RFC 8259
+    FEATURE_SUPPORT: {
+        value_types: supported (including scalar roots)
+        unicode_escapes: supported (including surrogate pairs)
+        trailing_commas_and_trailing_text: rejected
+        duplicate_object_keys: preserved in raw mode, first value retained in semantic mode
+        comments: unsupported
+        original_formatting: preserved in raw mode
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.1.0
     cpp_generation: cxx17 - cxx23
