@@ -22,6 +22,7 @@ See [release.md](doc/release.md) for the releasing standards.
 - New: `network::ws::client` — a WebSocket client: opening handshake, text and binary messages, fragmentation and control frames handled inside, and `wss` through any transport that implements the shared stream interface.
 - Fixed: network HTTP and WebSocket reads are bounded, HTTP framing headers are validated without regard to header-name case, and closed TCP clients are reclaimed.
 - Fixed: blank and comment-only YAML lines no longer pop indentation scopes, preserving nested mappings and sequences.
+- Fixed: `pipe` — `permission_preset::SameSID` had no descriptor of its own and fell back to the process default; it now builds a DACL for the current user's SID, and a descriptor that cannot be built makes `start()` fail with the reason kept in `lastError()` instead of using the default.
 - Changed: the libraries install under `lib/scl2`, so one prefix keeps a directory per project; the package files stay in `lib/cmake/SharedCppLib2` and the exported targets follow the new location.
 - New: `SCL2_EVENT_SUBSYSTEM`, a CMake option that builds a second variant of the same sources for SCL2EventSubsystem — it installs to `lib/event` and exports as `scl2eventScl2Targets`, and `scl2mode.hpp` makes the two variants refuse to link together.
 - Fixed: `ini` — `getValueAsApiType()` and `setValue()` for a type with generic serialization did not compile.

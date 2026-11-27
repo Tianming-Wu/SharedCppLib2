@@ -63,7 +63,10 @@ enum class permission_preset {
     None,           // Do not use the preset
     Default,        // Default, which is usually Administrator.
     Everyone,       // Allow everyone to access the pipe.
-    SameSID,        // Allow current user to access the pipe.
+    SameSID,        // Allow the current user only, by that user's SID in the DACL. This is the
+                    //   user as a whole, not one logon session: every process of the same user
+                    //   on this machine passes. A session-wide restriction is a different
+                    //   question (a logon SID), not this preset.
     Administrators, // Allow Administrators and LocalSystem only. For a privileged channel that
                     //   the processes the ordinary channel serves must not be able to reach.
 };
@@ -100,7 +103,15 @@ protected:
     /// default. What is returned belongs to the caller and has to be released with LocalFree():
     /// every preset hands out its own block, because a descriptor a pipe was created from has to
     /// outlive the call that created it.
-    void* getSecurityDescriptor() const;
+    ///
+    /// @param error When a preset that needs a descriptor cannot build one, filled with the step
+    ///              that failed and the system's own text. The server treats that as a failed
+    ///              start() rather than creating its pipe with the process default.
+    void* getSecurityDescriptor(std::string* error = nullptr) const;
+
+    /// Whether the preset asks for a descriptor at all. When it does, nullptr from
+    /// getSecurityDescriptor() can only mean that building one failed.
+    bool requiresSecurityDescriptor() const;
 
 private:
     permission_preset m_preset;
@@ -223,6 +234,11 @@ public:
     void setPermissions(const permissions& perms);
     permissions getPermissions() const;
 
+    /// Why the last start() answered false, in the system's own words; empty after a start()
+    /// that succeeded. A security descriptor that could not be built is reported here, because
+    /// start() then fails instead of falling back to the process default descriptor.
+    std::string lastError() const;
+
     void setPipeMode(mode pipe_mode);
     mode getPipeMode() const;
 
@@ -239,6 +255,7 @@ private:
     permissions m_permissions;
     mode m_mode = mode::Byte;
     bool m_stopped = false;
+    std::string m_last_error;
 
     winhandle_t m_pipe;
     winhandle_t m_connect_event;

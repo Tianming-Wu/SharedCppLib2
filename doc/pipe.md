@@ -2,7 +2,7 @@
 
 + Name: pipe
 + Namespace: `scl2::pipe`
-+ Document Version: `1.2.0`
++ Document Version: `1.3.0`
 
 ## CMake Info
 
@@ -139,6 +139,7 @@ all touch its members.
 | `waitForNextConnection(timeout = 5s)` | Wait until one is |
 | `setBufferSize(size)` / `bufferSize()` | Per-connection I/O buffer, 4 KiB by default |
 | `setPermissions(p)` / `getPermissions()` | Which security descriptor new connections are created with |
+| `lastError()` | Why the last `start()` answered `false`, in the system's own words; empty after a start that succeeded |
 | `setPipeMode(m)` / `getPipeMode()` | What the pipe carries: the value new clients detect |
 | `setClientLimit(n)` / `clientLimit()` | How many clients may be connected at once |
 | `maximumClientLimit` | 254, the largest value `setClientLimit()` accepts |
@@ -205,8 +206,13 @@ large message to you.
 | `None` | No explicit descriptor |
 | `Default` | The same as `None`: Windows' default descriptor for the process, which usually means administrators |
 | `Everyone` | Anyone who can reach the name |
-| `SameSID` | The user the server runs as |
+| `SameSID` | The user the server runs as, by that user's SID in the DACL: every process of that user, and nothing else |
 | `Administrators` | Administrators and LocalSystem, through `D:(A;;GA;;;BA)(A;;GA;;;SY)`. For a privileged channel that the processes the ordinary channel serves must not reach |
+
+A preset that names a trustee builds that DACL for every instance of the name, the one
+created for each later connection included. When the descriptor cannot be built, `start()`
+answers `false` instead of creating the pipe with the process default, and `lastError()` says
+which step failed.
 
 ## One server per name
 
@@ -346,6 +352,11 @@ once the peer reads, or once the connection closes.
 > **The name is machine-wide, not per-user.** Two processes only meet if they agree on the
 > name exactly, prefix included; nothing about the server's identity is part of it. Use
 > `permissions` to decide who may connect.
+
+> [!NOTE]
+> **`SameSID` names a user, not a logon session.** A process of the same user in another
+> session passes as well. Narrowing a pipe to one session would take a logon SID, which none
+> of the presets builds.
 
 ## See Also
 

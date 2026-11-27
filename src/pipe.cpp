@@ -18,6 +18,7 @@ SCL2_MODE_DEFINE
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace scl2::pipe {
 
@@ -236,6 +237,75 @@ bool overlapped_transfer(bool writing, HANDLE pipe, const void* buffer, DWORD by
     return completed;
 }
 
+// Owns the block permissions::getSecurityDescriptor() hands out. A descriptor only has to
+// outlive the CreateNamedPipe call that uses it, so the block goes away with the scope that
+// asked for it.
+struct local_sd {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+
+    explicit local_sd(PSECURITY_DESCRIPTOR descriptor) : sd(descriptor) {}
+    local_sd(const local_sd&) = delete;
+    local_sd& operator=(const local_sd&) = delete;
+    ~local_sd() { if (sd != nullptr) LocalFree(sd); }
+};
+
+// What went wrong while building a descriptor or creating a pipe: the step, the code, and the
+// system's own text. A code of 0 means the step did not set one.
+std::string withSystemError(const char* step, DWORD code)
+{
+    std::string text = step;
+    if (code != 0) {
+        text += " (error " + std::to_string(code) + ")";
+        const std::string message = platform::windows::TranslateError(code);
+        if (!message.empty()) {
+            text += ": ";
+            text += message;
+        }
+    }
+    return text;
+}
+
+// A descriptor whose DACL is one explicit ACE list. The ACL is copied into the same block as
+// the descriptor, right after it (SECURITY_DESCRIPTOR_MIN_LENGTH bytes, still DWORD aligned):
+// a descriptor only points at its DACL, so freeing it alone would leave the ACL behind.
+PSECURITY_DESCRIPTOR descriptorWithEntries(EXPLICIT_ACCESS& entry, std::string* error,
+                                           const char* step)
+{
+    PACL acl = nullptr;
+    DWORD code = SetEntriesInAcl(1, &entry, nullptr, &acl);
+    if (code != ERROR_SUCCESS) {
+        if (error) *error = withSystemError(step, code);
+        return nullptr;
+    }
+
+    PSECURITY_DESCRIPTOR sd =
+        (PSECURITY_DESCRIPTOR)LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH + acl->AclSize);
+    if (sd == nullptr) {
+        code = GetLastError();
+        LocalFree(acl);
+        if (error) *error = withSystemError("LocalAlloc(security descriptor) failed", code);
+        return nullptr;
+    }
+
+    PACL embedded = (PACL)((BYTE*)sd + SECURITY_DESCRIPTOR_MIN_LENGTH);
+    memcpy(embedded, acl, acl->AclSize);
+    LocalFree(acl);
+
+    if (!InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION)) {
+        code = GetLastError();
+        LocalFree(sd);
+        if (error) *error = withSystemError("InitializeSecurityDescriptor failed", code);
+        return nullptr;
+    }
+    if (!SetSecurityDescriptorDacl(sd, TRUE, embedded, FALSE)) {
+        code = GetLastError();
+        LocalFree(sd);
+        if (error) *error = withSystemError("SetSecurityDescriptorDacl failed", code);
+        return nullptr;
+    }
+    return sd;
+}
+
 } // namespace
 
 static inline bool isBrokenError(DWORD err)
@@ -329,7 +399,7 @@ permissions::permissions(permission_preset preset)
 {
 }
 
-void *permissions::getSecurityDescriptor() const
+void *permissions::getSecurityDescriptor(std::string* error) const
 {
     if(m_preset == permission_preset::None) {
         return nullptr;
@@ -385,6 +455,43 @@ void *permissions::getSecurityDescriptor() const
         FreeSid(pEveryoneSid);
         return nullptr;
     }
+    case permission_preset::SameSID: {
+        // The current user, named by the SID in the process token rather than by a
+        // locale-dependent account name: the token is where Windows itself keeps it.
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            if (error) *error = withSystemError("OpenProcessToken failed", GetLastError());
+            return nullptr;
+        }
+
+        DWORD needed = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+        DWORD code = GetLastError();
+        if (needed == 0 || (code != ERROR_INSUFFICIENT_BUFFER && code != ERROR_SUCCESS)) {
+            CloseHandle(token);
+            if (error) *error = withSystemError("GetTokenInformation(TokenUser, size) failed", code);
+            return nullptr;
+        }
+
+        std::vector<BYTE> user = std::vector<BYTE>(needed);
+        if (!GetTokenInformation(token, TokenUser, user.data(), needed, &needed)) {
+            code = GetLastError();
+            CloseHandle(token);
+            if (error) *error = withSystemError("GetTokenInformation(TokenUser) failed", code);
+            return nullptr;
+        }
+        CloseHandle(token);
+
+        EXPLICIT_ACCESS ea = {};
+        ea.grfAccessPermissions = GENERIC_READ | GENERIC_WRITE;
+        ea.grfAccessMode        = SET_ACCESS;
+        ea.grfInheritance       = NO_INHERITANCE;
+        ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+        ea.Trustee.TrusteeType  = TRUSTEE_IS_USER;
+        ea.Trustee.ptstrName    = (LPTSTR)((TOKEN_USER*)user.data())->User.Sid;
+
+        return descriptorWithEntries(ea, error, "SetEntriesInAcl(SameSID) failed");
+    }
     case permission_preset::Administrators: {
         // D:(A;;GA;;;BA)(A;;GA;;;SY) - Administrators and LocalSystem, and nobody else.
         //
@@ -421,6 +528,20 @@ void *permissions::getSecurityDescriptor() const
     case permission_preset::None:
     default:
         return nullptr;
+    }
+}
+
+bool permissions::requiresSecurityDescriptor() const
+{
+    switch (m_preset) {
+    case permission_preset::Everyone:
+    case permission_preset::SameSID:
+    case permission_preset::Administrators:
+        return true;
+    case permission_preset::None:
+    case permission_preset::Default:
+    default:
+        return false;
     }
 }
 
@@ -869,16 +990,29 @@ bool server::start()
     cleanup();
 
     m_stopped = false; // We do allow restarting a stopped server, so reset the flag here.
-    
+    m_last_error.clear();
+
+    // The descriptor is built before anything is created. A preset that cannot build one makes
+    // start() fail here, with the reason kept in lastError(), rather than creating the pipe with
+    // the process default - a different set of permissions than the caller asked for.
+    std::string sd_error;
+    local_sd sd{ m_permissions.getSecurityDescriptor(&sd_error) };
+    if (sd.sd == nullptr && m_permissions.requiresSecurityDescriptor()) {
+        m_last_error = "cannot build the security descriptor: " + sd_error;
+        return false;
+    }
+
     // Create stop event for clean shutdown
     m_stop_event = as_winhandle(CreateEventA(nullptr, TRUE, FALSE, nullptr));
     if (!is_open(m_stop_event)) {
+        m_last_error = withSystemError("CreateEventA(stop) failed", GetLastError());
         return false;
     }
 
     // Create event for connect notification
     m_connect_event = as_winhandle(CreateEventA(nullptr, TRUE, FALSE, nullptr));
     if (!is_open(m_connect_event)) {
+        m_last_error = withSystemError("CreateEventA(connect) failed", GetLastError());
         CloseHandle(H(m_stop_event));
         m_stop_event = nullptr;
         return false;
@@ -897,11 +1031,10 @@ bool server::start()
     ZeroMemory(m_overlapped_connect, sizeof(OVERLAPPED));
     ov(m_overlapped_connect)->hEvent = m_connect_event;
 
-    PSECURITY_DESCRIPTOR sd = m_permissions.getSecurityDescriptor();
     SECURITY_ATTRIBUTES sa = {0};
 
     sa.nLength = sizeof(SECURITY_ATTRIBUTES);
-    sa.lpSecurityDescriptor = sd;
+    sa.lpSecurityDescriptor = sd.sd;
     sa.bInheritHandle = FALSE;
 
     // FILE_FLAG_FIRST_PIPE_INSTANCE: this is the create that claims the name. A second server
@@ -915,14 +1048,12 @@ bool server::start()
         m_client_limit + 1,
         static_cast<DWORD>(m_buffer_size), static_cast<DWORD>(m_buffer_size),
         NMPWAIT_USE_DEFAULT_WAIT,
-        sd ? &sa : nullptr
+        sd.sd ? &sa : nullptr
     ));
-
-    if (sd) {
-        LocalFree(sd);
-    }
+    const DWORD create_error = GetLastError();
 
     if (!is_open(m_pipe)) {
+        m_last_error = withSystemError("CreateNamedPipeA failed", create_error);
         delete ov(m_overlapped_connect);
         m_overlapped_connect = nullptr;
         CloseHandle(H(m_connect_event));
@@ -937,6 +1068,7 @@ bool server::start()
     if (!connectResult) {
         DWORD dwError = GetLastError();
         if (dwError != ERROR_IO_PENDING && dwError != ERROR_PIPE_CONNECTED) {
+            m_last_error = withSystemError("ConnectNamedPipe failed", dwError);
             CloseHandle(H(m_pipe));
             m_pipe = nullptr;
             delete ov(m_overlapped_connect);
@@ -985,11 +1117,21 @@ server_client server::queryNextConnection()
 
     // Create new pipe instance for next connection
     ResetEvent(H(m_connect_event));
-    
-    PSECURITY_DESCRIPTOR sd = m_permissions.getSecurityDescriptor();
+
+    std::string sd_error;
+    local_sd sd{ m_permissions.getSecurityDescriptor(&sd_error) };
+    if (sd.sd == nullptr && m_permissions.requiresSecurityDescriptor()) {
+        // Creating this instance with the process default instead would leave one name served
+        // under two different DACLs. Keep no listener: the connection that was just accepted is
+        // still handed out, and lastError() says why the next one cannot be accepted.
+        m_pipe = nullptr;   // the accepted handle now belongs to that connection
+        m_last_error = "cannot build the security descriptor: " + sd_error;
+        return server_client(hConnectedPipe, m_buffer_size, m_mode, cancel_event);
+    }
+
     SECURITY_ATTRIBUTES sa = {0};
     sa.nLength = sizeof(SECURITY_ATTRIBUTES);
-    sa.lpSecurityDescriptor = sd;
+    sa.lpSecurityDescriptor = sd.sd;
     sa.bInheritHandle = FALSE;
 
     m_pipe = as_winhandle(CreateNamedPipeA(
@@ -999,14 +1141,12 @@ server_client server::queryNextConnection()
         m_client_limit + 1,
         static_cast<DWORD>(m_buffer_size), static_cast<DWORD>(m_buffer_size),
         NMPWAIT_USE_DEFAULT_WAIT,
-        sd ? &sa : nullptr
+        sd.sd ? &sa : nullptr
     ));
-
-    if (sd) {
-        LocalFree(sd);
-    }
+    const DWORD create_error = GetLastError();
 
     if (!is_open(m_pipe)) {
+        m_last_error = withSystemError("CreateNamedPipeA failed", create_error);
         return server_client(hConnectedPipe, m_buffer_size, m_mode, cancel_event);
     }
 
@@ -1016,6 +1156,7 @@ server_client server::queryNextConnection()
         DWORD dwError = GetLastError();
         if (dwError != ERROR_IO_PENDING && dwError != ERROR_PIPE_CONNECTED) {
             // Connection initiation failed, but return the established connection anyway
+            m_last_error = withSystemError("ConnectNamedPipe failed", dwError);
         }
     }
 
@@ -1076,6 +1217,11 @@ void server::setPermissions(const permissions &permissions)
 permissions server::getPermissions() const
 {
     return m_permissions;
+}
+
+std::string server::lastError() const
+{
+    return m_last_error;
 }
 
 void server::setPipeMode(mode pipe_mode)
