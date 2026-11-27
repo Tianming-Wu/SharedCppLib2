@@ -1037,6 +1037,12 @@ bool server::start()
     sa.lpSecurityDescriptor = sd.sd;
     sa.bInheritHandle = FALSE;
 
+    // PIPE_REJECT_REMOTE_CLIENTS is a pipe-mode flag: a client reaching the name over SMB is
+    // refused by the kernel. It belongs with the other creation flags, so that every instance
+    // of the name is created with it.
+    const DWORD pipe_mode = pipeModeFlags(m_mode)
+        | (m_local_only ? PIPE_REJECT_REMOTE_CLIENTS : 0);
+
     // FILE_FLAG_FIRST_PIPE_INSTANCE: this is the create that claims the name. A second server
     // - in this process or in another one - fails right here instead of quietly adding
     // instances to a name that is already being served. The instances created later, for the
@@ -1044,7 +1050,7 @@ bool server::start()
     m_pipe = as_winhandle(CreateNamedPipeA(
         m_name.c_str(),
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,  // Enable overlapped I/O
-        pipeModeFlags(m_mode),
+        pipe_mode,
         m_client_limit + 1,
         static_cast<DWORD>(m_buffer_size), static_cast<DWORD>(m_buffer_size),
         NMPWAIT_USE_DEFAULT_WAIT,
@@ -1134,10 +1140,14 @@ server_client server::queryNextConnection()
     sa.lpSecurityDescriptor = sd.sd;
     sa.bInheritHandle = FALSE;
 
+    // The same pipe-mode flags as the instance start() created, local-only included.
+    const DWORD pipe_mode = pipeModeFlags(m_mode)
+        | (m_local_only ? PIPE_REJECT_REMOTE_CLIENTS : 0);
+
     m_pipe = as_winhandle(CreateNamedPipeA(
         m_name.c_str(),
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-        pipeModeFlags(m_mode),
+        pipe_mode,
         m_client_limit + 1,
         static_cast<DWORD>(m_buffer_size), static_cast<DWORD>(m_buffer_size),
         NMPWAIT_USE_DEFAULT_WAIT,
@@ -1217,6 +1227,19 @@ void server::setPermissions(const permissions &permissions)
 permissions server::getPermissions() const
 {
     return m_permissions;
+}
+
+void server::setLocalOnly(bool local_only)
+{
+    if (is_open(m_pipe)) {
+        throw std::runtime_error("Cannot change the local-only setting while server is active");
+    }
+    m_local_only = local_only;
+}
+
+bool server::localOnly() const
+{
+    return m_local_only;
 }
 
 std::string server::lastError() const

@@ -234,6 +234,13 @@ public:
     void setPermissions(const permissions& perms);
     permissions getPermissions() const;
 
+    /// Refuse clients from another machine, which the kernel does for a pipe created with
+    /// PIPE_REJECT_REMOTE_CLIENTS. Off by default, so the platform default is kept. It applies
+    /// to every instance of the name, including the ones created for later connections, and is
+    /// decided before start() like the other creation settings.
+    void setLocalOnly(bool local_only);
+    bool localOnly() const;
+
     /// Why the last start() answered false, in the system's own words; empty after a start()
     /// that succeeded. A security descriptor that could not be built is reported here, because
     /// start() then fails instead of falling back to the process default descriptor.
@@ -255,6 +262,7 @@ private:
     permissions m_permissions;
     mode m_mode = mode::Byte;
     bool m_stopped = false;
+    bool m_local_only = false;
     std::string m_last_error;
 
     winhandle_t m_pipe;
