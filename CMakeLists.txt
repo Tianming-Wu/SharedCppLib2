@@ -314,6 +314,12 @@ set(TARGET_LIST
 )
 
 # 安装目标
+if(WIN32)
+    add_library(windigisign STATIC src/windigisign.cpp)
+    target_link_libraries(windigisign PUBLIC basic platform PRIVATE wintrust crypt32)
+    list(APPEND TARGET_LIST windigisign)
+endif()
+
 install(TARGETS ${TARGET_LIST}
     EXPORT ${SCL2_EXPORT_SET}
     ARCHIVE DESTINATION ${INSTALL_LIBDIR}

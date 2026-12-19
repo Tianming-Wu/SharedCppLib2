@@ -3,6 +3,7 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- New: `windigisign` — verify Windows file signatures with `validate_file()` and obtain the trusted primary signer’s SHA-256 public-key fingerprint (DER SubjectPublicKeyInfo) with `verified_publisher()`. Unsigned, untrusted or unreadable files return no fingerprint.
 - Added delimiter-based message framing for byte streams. A framer can consume chunks directly or read from a stream such as `serial` through `framing::poll()`. Removed the legacy `pipeline.hpp` command-output splitter.
 - Documented standard support and limitations in the JSON, JSON2, TOML, XML and XML2 headers.
 - Fixed TOML floating-point parsing on Android NDK builds that lack floating-point `std::from_chars`.
