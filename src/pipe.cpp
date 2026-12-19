@@ -1071,7 +1071,9 @@ bool server::start()
 
     // Initiate first async connect
     BOOL connectResult = ConnectNamedPipe(H(m_pipe), ov(m_overlapped_connect));
-    if (!connectResult) {
+    if (connectResult) {
+        SetEvent(H(m_connect_event));
+    } else {
         DWORD dwError = GetLastError();
         if (dwError != ERROR_IO_PENDING && dwError != ERROR_PIPE_CONNECTED) {
             m_last_error = withSystemError("ConnectNamedPipe failed", dwError);
@@ -1085,8 +1087,9 @@ bool server::start()
             m_stop_event = nullptr;
             return false;
         }
-        // ERROR_IO_PENDING is expected for overlapped operation
-        // ERROR_PIPE_CONNECTED means client already connected
+        // A client can connect between CreateNamedPipe and ConnectNamedPipe.
+        // In that case Windows doesn't signal the overlapped event for us.
+        if (dwError == ERROR_PIPE_CONNECTED) SetEvent(H(m_connect_event));
     }
 
     return true;
@@ -1162,11 +1165,17 @@ server_client server::queryNextConnection()
 
     // Initiate async connect on new pipe instance
     BOOL connectResult = ConnectNamedPipe(H(m_pipe), ov(m_overlapped_connect));
-    if (!connectResult) {
+    if (connectResult) {
+        SetEvent(H(m_connect_event));
+    } else {
         DWORD dwError = GetLastError();
-        if (dwError != ERROR_IO_PENDING && dwError != ERROR_PIPE_CONNECTED) {
+        if (dwError == ERROR_PIPE_CONNECTED) {
+            SetEvent(H(m_connect_event));
+        } else if (dwError != ERROR_IO_PENDING) {
             // Connection initiation failed, but return the established connection anyway
             m_last_error = withSystemError("ConnectNamedPipe failed", dwError);
+            CloseHandle(H(m_pipe));
+            m_pipe = nullptr;
         }
     }
 
