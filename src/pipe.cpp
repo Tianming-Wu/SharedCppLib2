@@ -848,6 +848,33 @@ bool server_client::waitForReadyRead(std::chrono::milliseconds timeout)
 
             CloseHandle(hEvent);
             return false;
+        } else if (dwError == ERROR_MORE_DATA) {
+            // **A message longer than the buffer is not an error, it is data.** In message mode an
+            // overlapped ReadFile whose message does not fit answers *immediately* with
+            // ERROR_MORE_DATA: the first m_buffer_size bytes have been taken out of the pipe and the
+            // rest is still there. Returning false here threw those bytes away and told the caller
+            // there was nothing -- and because it only happens when the peer answered fast enough for
+            // the read to complete at once, it was a race: a 5472-byte reply against a 4 KiB buffer
+            // failed about one time in eight, which reads like a flaky connection rather than a
+            // dropped message.
+            //
+            // The pending path above has always handled this case; this is the same case arriving
+            // synchronously, so it is handled the same way.
+            DWORD got = bytesRead;
+            if (!GetOverlappedResult(H(m_pipe), &overlapped, &got, FALSE) &&
+                GetLastError() != ERROR_MORE_DATA) {
+                CloseHandle(hEvent);
+                return false;
+            }
+            if (got > 0) {
+                tempBuffer.resize(got);
+                m_read_buffer.append(tempBuffer.data(), got);
+                m_message_incomplete = true;
+                CloseHandle(hEvent);
+                return true;
+            }
+            CloseHandle(hEvent);
+            return false;
         } else {
             // Immediate error
             if (isBrokenError(dwError)) mark_broken(m_broken, m_throw_on_broken, dwError);
@@ -1681,6 +1708,33 @@ bool client::waitForReadyRead(std::chrono::milliseconds timeout)
             DWORD dropped = 0;
             GetOverlappedResult(H(m_pipe), &overlapped, &dropped, TRUE);
 
+            CloseHandle(hEvent);
+            return false;
+        } else if (dwError == ERROR_MORE_DATA) {
+            // **A message longer than the buffer is not an error, it is data.** In message mode an
+            // overlapped ReadFile whose message does not fit answers *immediately* with
+            // ERROR_MORE_DATA: the first m_buffer_size bytes have been taken out of the pipe and the
+            // rest is still there. Returning false here threw those bytes away and told the caller
+            // there was nothing -- and because it only happens when the peer answered fast enough for
+            // the read to complete at once, it was a race: a 5472-byte reply against a 4 KiB buffer
+            // failed about one time in eight, which reads like a flaky connection rather than a
+            // dropped message.
+            //
+            // The pending path above has always handled this case; this is the same case arriving
+            // synchronously, so it is handled the same way.
+            DWORD got = bytesRead;
+            if (!GetOverlappedResult(H(m_pipe), &overlapped, &got, FALSE) &&
+                GetLastError() != ERROR_MORE_DATA) {
+                CloseHandle(hEvent);
+                return false;
+            }
+            if (got > 0) {
+                tempBuffer.resize(got);
+                m_read_buffer.append(tempBuffer.data(), got);
+                m_message_incomplete = true;
+                CloseHandle(hEvent);
+                return true;
+            }
             CloseHandle(hEvent);
             return false;
         } else {
