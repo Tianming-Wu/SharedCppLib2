@@ -31,6 +31,10 @@
 
 #pragma once
 
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
+
 #include <string>
 #include <variant>
 #include <vector>
@@ -96,6 +100,13 @@ public:
 
     json_value& apply(const json_value& root) const;
     json_value& apply(json_value& root) const;
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    /// Check the path before copying or splitting it.
+    json_pointer(const std::string& path, const memory_limits& limits);
+    /// Bounds mutations independently of path parsing.
+    json_value& apply(json_value& root, const memory_limits& limits) const;
+#endif
     bool contains(const json_value& root) const;
 
     std::string to_string() const;
@@ -104,7 +115,7 @@ private:
     void split_tokens();
     std::string unescape_segment(std::string segment) const;
     json_value& apply_impl(const json_value& current, size_t depth) const;
-    json_value& apply_impl(json_value& current, size_t depth) const;
+    json_value& apply_mutable(json_value& root, size_t growth, size_t nodes) const;
     bool contains_impl(const json_value& current, size_t depth) const;
 
     std::string pointer_str;
@@ -298,6 +309,13 @@ public:
 
     // static factory functions
     static json fromString(const std::string& str);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static json fromString(const std::string& str, const memory_limits& limits);
+#endif
+#if __has_include("limited_read.hpp")
+    static json fromFile(const std::filesystem::path& path, const memory_limits& limits);
+#endif
     static json fromFile(const std::filesystem::path& path);
     static json fromString(const std::wstring& wstr) { return fromString(json_value::json_wtoa(wstr)); }
 
@@ -322,9 +340,16 @@ private:
 class json_parser {
 public:
     void parseFromString(const std::string& str_input);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    void set_memory_limits(const memory_limits& limits) noexcept { budget.limits = limits; }
+#endif
     json&& getResult();
 
 private:
+#if __has_include("memory_limits.hpp")
+    scl2::detail::parse_budget budget;
+#endif
     // helper functions
     void skipWhitespace();
     char peek() const;

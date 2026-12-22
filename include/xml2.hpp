@@ -39,6 +39,10 @@
 */
 #pragma once
 
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
+
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -299,6 +303,10 @@ public:
 
     /// 解析 XML 文本。fidelity::raw 时保存原文以支持保真序列化。
     static document parse(std::string text, fidelity f = fidelity::raw);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static document parse(const std::string& text, fidelity f, const memory_limits& limits);
+#endif
 
     /// 序列化：未修改的部分逐字节原样输出。
     std::string serialize() const;

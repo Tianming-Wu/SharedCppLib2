@@ -53,6 +53,10 @@
 
 #pragma once
 
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
+
 #include "orderedmap.hpp"
 
 #include <cstdint>
@@ -322,6 +326,13 @@ public:
     /// @param str The document text (UTF-8; a leading byte order mark is accepted).
     /// @param f How much of the source text to keep. `fidelity::raw` by default.
     /// @throw std::runtime_error on syntax errors.
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static toml fromString(const std::string& str, fidelity f, const memory_limits& limits);
+#endif
+#if __has_include("limited_read.hpp")
+    static toml fromFile(const std::filesystem::path& path, fidelity f, const memory_limits& limits);
+#endif
     static toml fromString(const std::string& str, fidelity f = fidelity::raw);
 
     /// @brief Parse a TOML document from a file (UTF-8).

@@ -47,6 +47,10 @@
 
 #pragma once
 
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -422,10 +426,17 @@ public:
     /// back unchanged.
     /// @throws parsing_error when the text is not valid JSON, with the offset in the message.
     static document parse(std::string text, fidelity f = fidelity::raw);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static document parse(const std::string& text, fidelity f, const memory_limits& limits);
+#endif
 
     /// Read a file and parse it. The bytes are used as they are; no BOM handling beyond
     /// keeping it in the prolog.
     /// @throws std::runtime_error when the file cannot be read.
+#if __has_include("limited_read.hpp")
+    static document from_file(const std::filesystem::path& path, fidelity f, const memory_limits& limits);
+#endif
     static document from_file(const std::filesystem::path& path, fidelity f = fidelity::raw);
 
     /// Serialize the document.

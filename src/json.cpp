@@ -4,8 +4,13 @@
     cpp_generation: cxx17 - cxx23 
 */
 #include "json.hpp"
+#if __has_include("limited_read.hpp")
+#include "limited_read.hpp"
+#endif
 
 #include <cmath>
+#include <cstring>
+#include <algorithm>
 #include <cstdlib>
 
 #include <fstream>
@@ -73,6 +78,16 @@ json_pointer::json_pointer(const std::string& pointer_str)
     split_tokens();
 }
 
+#if __has_include("memory_limits.hpp")
+json_pointer::json_pointer(const std::string& path, const memory_limits& limits)
+{
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, path.size());
+    check_limit(limit_kind::depth, limits.max_depth, std::count(path.begin(), path.end(), '/'));
+    pointer_str = path;
+    split_tokens();
+}
+#endif
+
 json_value &json_pointer::apply(const json_value &root) const
 {
     if (tokens.empty()) return const_cast<json_value&>(root); // empty pointer points to the whole document
@@ -81,8 +96,7 @@ json_value &json_pointer::apply(const json_value &root) const
 
 json_value &json_pointer::apply(json_value &root) const
 {
-    if (tokens.empty()) return root;
-    return apply_impl(root, 0);
+    return apply_mutable(root, size_t(-1), size_t(-1));
 }
 
 std::string json_pointer::to_string() const
@@ -149,39 +163,48 @@ json_value &json_pointer::apply_impl(const json_value &current, size_t depth) co
     return apply_impl(*next, depth + 1);
 }
 
-json_value &json_pointer::apply_impl(json_value &current, size_t depth) const
+#if __has_include("memory_limits.hpp")
+json_value& json_pointer::apply(json_value& root, const memory_limits& limits) const
 {
-    const std::string& segment = tokens[depth];
-    bool is_last = (depth == tokens.size() - 1);
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, pointer_str.size());
+    check_limit(limit_kind::depth, limits.max_depth, tokens.size());
+    return apply_mutable(root, limits.max_array_growth, limits.max_nodes);
+}
+#endif
 
-    // Auto-create container if current is null
-    if (current.is_null()) {
-        bool is_index = !segment.empty()
-            && segment.find_first_not_of("0123456789") == std::string::npos;
-        if (is_index)
-            current = json_value(std::vector<json_value>{});
-        else
-            current = json_value(std::map<std::string, json_value>{});
-    }
-
-    if (current.is_array()) {
-        size_t index;
-        try { index = std::stoul(segment); } catch (const std::exception&) {
-            throw std::runtime_error("json_pointer::apply: invalid array index: " + segment);
+json_value& json_pointer::apply_mutable(json_value& root, size_t growth, size_t nodes) const
+{
+    auto* current = &root;
+    size_t created = 0;
+    for (const auto& segment : tokens) {
+        const bool numeric = !segment.empty() && segment.find_first_not_of("0123456789") == std::string::npos;
+        if (current->is_array() || (current->is_null() && numeric)) {
+            if (!numeric) throw std::runtime_error("json_pointer::apply: invalid array index");
+            const size_t index = std::stoul(segment);
+            const size_t size = current->is_null() ? 0 : current->array_size();
+            if (index == size_t(-1)) throw std::length_error("json_pointer: array index overflow");
+            if (index >= size) {
+                const auto added = index + 1 - size;
+#if __has_include("memory_limits.hpp")
+                check_limit(limit_kind::array_growth, growth, added);
+                check_limit(limit_kind::nodes, nodes, created, added);
+#endif
+                created += added;
+            }
+            current = &(*current)[index];
+        } else if (current->is_null() || current->is_object()) {
+            if (current->is_null() || !current->has_key(segment)) {
+#if __has_include("memory_limits.hpp")
+                check_limit(limit_kind::nodes, nodes, created, 1);
+#endif
+                ++created;
+            }
+            current = &(*current)[segment];
+        } else {
+            throw std::runtime_error("json_pointer::apply: cannot apply pointer to scalar value");
         }
-        // Auto-expand array if needed
-        if (index >= current.array_size())
-            current.as_array().resize(index + 1);
-        if (is_last) return current[index];
-        return apply_impl(current[index], depth + 1);
-    } else if (current.is_object()) {
-        if (!current.has_key(segment))
-            current[segment] = json_value(nullptr);
-        if (is_last) return current[segment];
-        return apply_impl(current[segment], depth + 1);
-    } else {
-        throw std::runtime_error("json_pointer::apply: cannot apply pointer to scalar value");
     }
+    return *current;
 }
 
 bool json_pointer::contains(const json_value &root) const
@@ -300,6 +323,7 @@ json_value &json_value::operator[](size_t index)
     if (!is_array())
         throw std::runtime_error("json_value::operator[]: not an array");
     auto& arr = std::get<std::vector<json_value>>(value);
+    if (index >= arr.max_size()) throw std::length_error("json: array index too large");
     if (index >= arr.size()) arr.resize(index + 1);
     return arr[index];
 }
@@ -553,6 +577,23 @@ json json::fromString(const std::string &str)
     return parser.getResult();
 }
 
+#if __has_include("memory_limits.hpp")
+json json::fromString(const std::string& str, const memory_limits& limits)
+{
+    json_parser parser;
+    parser.set_memory_limits(limits);
+    parser.parseFromString(str);
+    return parser.getResult();
+}
+#endif
+
+#if __has_include("limited_read.hpp")
+json json::fromFile(const std::filesystem::path& path, const memory_limits& limits)
+{
+    return fromString(detail::read_limited_text(path, limits), limits);
+}
+#endif
+
 json json::fromFile(const std::filesystem::path& path)
 {
     std::ifstream file(path);
@@ -589,6 +630,10 @@ std::string json::toFile(const std::filesystem::path& path) const
 
 void json_parser::parseFromString(const std::string &str_input)
 {
+#if __has_include("memory_limits.hpp")
+    check_limit(limit_kind::input_bytes, budget.limits.max_input_bytes, str_input.size());
+    budget.nodes = budget.depth = 0;
+#endif
     result_root.clear();
     pos = 0;
     json_str = str_input;
@@ -673,6 +718,9 @@ std::string json_parser::parseJsonString()
     while (pos < json_str.size())
     {
         char c = json_str[pos];
+#if __has_include("memory_limits.hpp")
+        if (c != '"') budget.string_bytes(result.size(), 1);
+#endif
 
         if (c == '\\')
         {
@@ -716,6 +764,9 @@ std::string json_parser::parseJsonString()
                     }
                 }
 
+#if __has_include("memory_limits.hpp")
+                budget.string_bytes(result.size(), codepoint < 128 ? 1 : codepoint < 2048 ? 2 : codepoint < 65536 ? 3 : 4);
+#endif
                 append_utf8(result, codepoint);
                 break;
             }
@@ -750,6 +801,11 @@ std::string json_parser::parseJsonString()
 
 json_value json_parser::parseJsonValue()
 {
+#if __has_include("memory_limits.hpp")
+    budget.node(budget.depth);
+    struct restore_depth { size_t& d; ~restore_depth() { --d; } } restore{budget.depth};
+    ++budget.depth;
+#endif
     // Whitespace in front of a value is normal: a document may begin with a blank line, and a
     // member value sits behind the colon with the space the writer chose.
     skipWhitespace();
