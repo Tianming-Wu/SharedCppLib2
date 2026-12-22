@@ -3,6 +3,9 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Added opt-in [memory limits](doc/memory_limits.md) for JSON, JSON2, TOML, XML2, PNG, zlib and XKeyDB, plus limits for HTTP servers and delimiter framing. Rebuild consumers because the layout of several classes changed.
+- Fixed repeated JSON2 index sorting during semantic parsing. HTTP now releases incomplete requests on disconnect and retries partial writes.
+- Decode zlib streams incrementally and enforce PNG scanline lengths during inflation. Fixed alignment when switching from fixed to stored blocks. Decoding rejects preset dictionaries and trailing bytes.
 - New: `windigisign` — verify Windows file signatures with `validate_file()` and obtain the trusted primary signer’s SHA-256 public-key fingerprint (DER SubjectPublicKeyInfo) with `verified_publisher()`. Unsigned, untrusted or unreadable files return no fingerprint.
 - Fixed message loss on both ends of Windows named pipes when an immediate read returns ERROR_MORE_DATA for a message larger than the read buffer.
 - Fixed Windows named-pipe listener readiness when a client connects before the overlapped connect begins. A replacement listener that fails to start now reports itself inactive.

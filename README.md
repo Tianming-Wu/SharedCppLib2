@@ -52,6 +52,7 @@ I still tried to make the API design as good (friendly, easy-to-use) as possible
 - **[`json`](doc/json.md)** - JSON parsing, manipulation and serialization (early development)
 - **[`yaml`](doc/yaml.md)** - YAML 1.2 parser with streaming support (early development)
 - **[`toml`](doc/toml.md)** - TOML parser and serializer (early development)
+- **[`memory_limits`](doc/memory_limits.md)** - Optional limits for parsing, decompression and network buffering
 - **[`json2`](doc/json2.md)** - Lossless JSON: the source text is kept, so an edited file writes back unchanged (early development)
 - **[`settings`](doc/settings.md)** - An application's settings bound to one file: nested keys, typed getters, JSON / TOML / INI / xkeydb behind one object
 - **[`encoding`](doc/encoding.md)** - The encoding boundary: UTF-8 inside, conversion at the edges (paths, code pages, byte order marks, the console)
@@ -109,7 +110,7 @@ find_package(SharedCppLib2 REQUIRED)
 target_link_libraries(your_target SharedCppLib2::basic)
 ```
 
-**Available targets:** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `orderedmap`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
+**Available targets:** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `memory_limits`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `orderedmap`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
 
 ### 4. Code Example
 ```cpp
