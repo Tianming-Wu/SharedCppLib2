@@ -1,12 +1,31 @@
-# 可选的资源限制
+# memory_limits - 可选资源限制
 
-包含 `memory_limits.hpp`，或使用 CMake 目标 `SharedCppLib2::memory_limits`。
++ 名称: memory_limits
++ 命名空间: `scl2`
++ 文档版本: `0.1.0`
+
+## CMake 配置信息
+
+| 项目 | 值 |
+|---------|---------|
+| 命名空间 | `SharedCppLib2` |
+| 库名称 | `memory_limits` |
+
+包含方式:
+```cmake
+find_package(SharedCppLib2 REQUIRED)
+target_link_libraries(target SharedCppLib2::memory_limits)
+```
+
+## 描述
+
+包含 `<SharedCppLib2/memory_limits.hpp>` 即可使用限制结构和能力检测。下例还需要链接 `SharedCppLib2::json2` 和 `SharedCppLib2::zlib`。
 原有调用保持默认行为。`memory_limits{}` 和 `compatible()` 都不增加限制。
 大小上限为零时只允许零用量。格式自带的检查和 JSON2 原有的 256 层上限始终有效。
 
 ```cpp
-#include "json2.hpp"
-#include "zlib.hpp"
+#include <SharedCppLib2/json2.hpp>
+#include <SharedCppLib2/zlib.hpp>
 
 auto limits = scl2::memory_limits::untrusted();
 limits.max_depth = 48;

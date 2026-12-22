@@ -1,12 +1,31 @@
-# Optional resource limits
+# memory_limits - Optional Resource Limits
 
-Include `memory_limits.hpp` or use the CMake target `SharedCppLib2::memory_limits`.
++ Name: memory_limits
++ Namespace: `scl2`
++ Document Version: `0.1.0`
+
+## CMake Info
+
+| Item | Value |
+|---------|---------|
+| Namespace | `SharedCppLib2` |
+| Library | `memory_limits` |
+
+To include:
+```cmake
+find_package(SharedCppLib2 REQUIRED)
+target_link_libraries(target SharedCppLib2::memory_limits)
+```
+
+## Description
+
+Include `<SharedCppLib2/memory_limits.hpp>` for the limits and concepts. The example below also links against `SharedCppLib2::json2` and `SharedCppLib2::zlib`.
 Existing calls keep their defaults. `memory_limits{}` and `compatible()` add no limits.
 Zero is a real size limit. Existing format checks and JSON2's depth ceiling of 256 still apply.
 
 ```cpp
-#include "json2.hpp"
-#include "zlib.hpp"
+#include <SharedCppLib2/json2.hpp>
+#include <SharedCppLib2/zlib.hpp>
 
 auto limits = scl2::memory_limits::untrusted();
 limits.max_depth = 48;
