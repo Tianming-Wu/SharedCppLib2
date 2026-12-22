@@ -59,6 +59,7 @@
 #include <exception>
 
 #include "apibase.hpp"
+#include "memory_limits.hpp"
 
 // you need this macro to activate API support in other libraries
 #ifndef SHAREDCPPLIB2_API_SUPPORT

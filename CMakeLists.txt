@@ -67,11 +67,12 @@ add_library(api INTERFACE include/api.hpp)
 
 # Header-only modules (INTERFACE targets)
 set(INTERFACE_TARGET_LIST
-    hmac compression logh rerr bits cache exexception engineering multindex percentage RAII singleinst
+    memory_limits hmac compression logh rerr bits cache exexception engineering multindex percentage RAII singleinst
     structural_binding typemask orderedmap undostack
     network base64 unixsocket
 )
 
+add_library(memory_limits INTERFACE include/memory_limits.hpp include/limited_read.hpp)
 add_library(hmac INTERFACE include/hmac.hpp)
 add_library(compression INTERFACE include/compression.hpp)
 add_library(logh INTERFACE include/logh.hpp)
