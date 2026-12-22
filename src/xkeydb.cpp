@@ -289,7 +289,7 @@ void database::readHeader() noexcept
                             + (integrity_is_unkeyed(hdr.integrity) ? static_cast<uint64_t>(digest_block_size) : 0u)
                             + hdr.payload_size;
     const uint64_t actual = fs::file_size(m_path, ec);
-    if (ec || actual != expected) {
+    if (ec || expected < hdr.payload_size || actual != expected) {
         m_status = file_status::damaged;
         return;
     }
@@ -327,6 +327,7 @@ const char* database::describe(xkeydb_error error) noexcept
     case xkeydb_error::AccessDenied:      return "access denied";
     case xkeydb_error::InvalidFormat:     return "the file is not intact";
     case xkeydb_error::UnsupportedFormat: return "the encoding is not supported";
+    case xkeydb_error::ResourceLimit:     return "resource limit exceeded";
     case xkeydb_error::AlreadyExists:     return "something is already there";
     case xkeydb_error::KeyNotFound:       return "no such key";
     case xkeydb_error::InvalidKey:        return "the key is not usable";
@@ -733,7 +734,24 @@ void database::setIntegrity(integrity_algo algo)
 scl2::bytearray database::readWholeFile() const
 {
     try {
-        return scl2::readFile(m_path);
+        std::ifstream file(m_path, std::ios::binary | std::ios::ate);
+        const std::streamoff size = file.tellg();
+        const size_t prefix = header_size
+            + (integrity_is_keyed(m_header.integrity) ? crypto_block_size : 0)
+            + (integrity_is_unkeyed(m_header.integrity) ? digest_block_size : 0);
+        if (size < 0 || uint64_t(size) < prefix || uint64_t(size) - prefix != m_header.payload_size)
+            throw xkeydb_exception(xkeydb_error::InvalidFormat, "xkeydb: file size changed");
+        if (uint64_t(size) > m_limits.max_input_bytes || m_header.raw_size > m_limits.max_output_bytes
+            || m_header.key_count > m_limits.max_nodes)
+            throw xkeydb_exception(xkeydb_error::ResourceLimit, "xkeydb: read limit exceeded");
+        file.seekg(0);
+        bytearray bytes;
+        bytes.readFromStream(file, static_cast<size_t>(size));
+        if (!file) throw xkeydb_exception(xkeydb_error::FileReadError, "xkeydb: short read");
+        return bytes;
+    }
+    catch (const xkeydb_exception&) {
+        throw;
     }
     catch (const std::exception&) {
         throw xkeydb_exception(xkeydb_error::FileReadError, "xkeydb: cannot read " + m_path.string());
@@ -779,7 +797,18 @@ scl2::bytearray database::decode(const xkeydb_header& hdr, const crypto_block& b
                 "xkeydb: no provider is registered for compression id "
                 + std::to_string(hdr.compress.value()));
 
-        out = provider->decompress(out);
+        if (provider->hasLimitedDecompression()) {
+            try {
+                out = provider->decompress(out, {.max_output_bytes = static_cast<size_t>(hdr.raw_size)});
+            } catch (const resource_limit_exceeded&) {
+                throw xkeydb_exception(xkeydb_error::InvalidFormat, "xkeydb: decoded size exceeds header");
+            }
+        } else {
+            if (m_limits.max_output_bytes != memory_limits::unlimited)
+                throw xkeydb_exception(xkeydb_error::UnsupportedFormat,
+                    "xkeydb: provider cannot enforce output limit");
+            out = provider->decompress(out);
+        }
     }
 
     if (out.size() != hdr.raw_size)

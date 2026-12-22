@@ -74,6 +74,8 @@ class compression_provider {
 public:
     using function_type = std::function<scl2::bytearray(const scl2::bytearray&)>;
 
+    using limited_function_type = std::function<bytearray(const bytearray&, const memory_limits&)>;
+
     compression_provider() = default;
 
     /// Wraps a provider as compression_api.hpp describes them.
@@ -81,9 +83,14 @@ public:
     requires has_compression_support<T> && has_decompression_support<T>
     static compression_provider from()
     {
-        return from(
+        auto provider = from(
             [](const scl2::bytearray& data) { return scl2::compress<T>(data); },
             [](const scl2::bytearray& data) { return scl2::decompress<T>(data); });
+        if constexpr (has_limited_decompression<T>)
+            provider.m_limited = [](const bytearray& data, const memory_limits& limits) {
+                return scl2::decompress<T>(data, limits);
+            };
+        return provider;
     }
 
     /// Wraps a pair given directly. Either half may be left empty.
@@ -93,6 +100,24 @@ public:
         provider.m_compress = std::move(compress);
         provider.m_decompress = std::move(decompress);
         return provider;
+    }
+
+    static compression_provider from(function_type compress, function_type decompress,
+                                     limited_function_type limited)
+    {
+        auto provider = from(std::move(compress), std::move(decompress));
+        provider.m_limited = std::move(limited);
+        return provider;
+    }
+
+    bool hasLimitedDecompression() const noexcept { return static_cast<bool>(m_limited); }
+
+    bytearray decompress(const bytearray& data, const memory_limits& limits) const {
+        if (!m_limited) throw std::runtime_error("compression: limited decompression unavailable");
+        check_limit(limit_kind::input_bytes, limits.max_input_bytes, data.size());
+        auto decoded = m_limited(data, limits);
+        check_limit(limit_kind::output_bytes, limits.max_output_bytes, decoded.size());
+        return decoded;
     }
 
     bool hasCompression() const noexcept { return static_cast<bool>(m_compress); }
@@ -131,6 +156,7 @@ public:
     static scl2::bytearray defaultProbe();
 
 private:
+    limited_function_type m_limited;
     function_type m_compress;
     function_type m_decompress;
 };

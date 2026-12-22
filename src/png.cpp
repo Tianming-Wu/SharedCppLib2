@@ -120,7 +120,9 @@ bool depth_allowed(uint8_t color_type, uint8_t depth) {
 }
 
 size_t row_byte_count(size_t width, size_t channels, uint8_t depth) {
-    return (width * channels * depth + 7) / 8;
+    const uint64_t bytes = (uint64_t(width) * channels * depth + 7) / 8;
+    if (bytes > SIZE_MAX) throw std::length_error("png: row too wide");
+    return static_cast<size_t>(bytes);
 }
 
 /// Bytes per pixel used by the scanline filters (at least 1).
@@ -239,13 +241,19 @@ size_t expected_raw_size(size_t w, size_t h, size_t channels, uint8_t depth, boo
         const size_t pw = (w - x0 + dx - 1) / dx;
         const size_t ph = (h - y0 + dy - 1) / dy;
         if (pw == 0 || ph == 0) return 0;
-        return ph * (1 + row_byte_count(pw, channels, depth));
+        const auto bytes = row_byte_count(pw, channels, depth);
+        if (bytes >= SIZE_MAX / ph) throw std::length_error("png: scanlines too large");
+        return ph * (1 + bytes);
     };
 
     if (!interlaced) return pass_size(0, 0, 1, 1);
 
     size_t total = 0;
-    for (const adam7_pass& p : adam7_passes) total += pass_size(p.x0, p.y0, p.dx, p.dy);
+    for (const adam7_pass& p : adam7_passes) {
+        auto bytes = pass_size(p.x0, p.y0, p.dx, p.dy);
+        if (bytes > SIZE_MAX - total) throw std::length_error("png: image too large");
+        total += bytes;
+    }
     return total;
 }
 
@@ -364,7 +372,10 @@ bool png::matches(const scl2::bytearray& data) {
 //  decoding
 // ═════════════════════════════════════════════════════════════════════════
 
-png png::decode(const scl2::bytearray& data) {
+png png::decode(const scl2::bytearray& data) { return decode(data, {}); }
+
+png png::decode(const bytearray& data, const memory_limits& limits) {
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, data.size());
     if (!matches(data))
         throw std::runtime_error("png::decode: not a PNG stream (bad signature)");
 
@@ -378,9 +389,9 @@ png png::decode(const scl2::bytearray& data) {
     scl2::bytearray idat;
 
     size_t pos = magic_size;
-    while (pos + 8 <= data.size()) {
+    while (data.size() - pos >= 8) {
         const uint32_t len = rd_u32(data, pos);
-        if (pos + 12 + static_cast<uint64_t>(len) > data.size())
+        if (uint64_t(len) + 12 > data.size() - pos)
             throw std::runtime_error("png::decode: chunk extends past the end of the stream");
 
         char tag[4];
@@ -406,6 +417,11 @@ png png::decode(const scl2::bytearray& data) {
             if (w == 0 || h == 0)              throw std::runtime_error("png::decode: zero width or height");
             if (w > max_dimension || h > max_dimension)
                 throw std::runtime_error("png::decode: dimensions exceed the PNG limit");
+            const uint64_t pixels = uint64_t(w) * h;
+            if (pixels > max_pixels) throw std::runtime_error("png::decode: image too large");
+            check_limit(limit_kind::pixels, limits.max_pixels, static_cast<size_t>(pixels));
+            if (pixels > limits.max_output_bytes / sizeof(rgba8))
+                throw resource_limit_exceeded(limit_kind::output_bytes, limits.max_output_bytes);
             if (compression != 0)              throw std::runtime_error("png::decode: unsupported compression method");
             if (filter_method != 0)            throw std::runtime_error("png::decode: unsupported filter method");
             if (interlace > 1)                 throw std::runtime_error("png::decode: unsupported interlace method");
@@ -442,6 +458,7 @@ png png::decode(const scl2::bytearray& data) {
             // Any non-IDAT chunk closes the IDAT run.
             if (idat_started) idat_closed = true;
             if (keep_as_ancillary(tag)) {
+                check_limit(limit_kind::nodes, limits.max_nodes, out.m_ancillary.size(), 1);
                 out.m_ancillary.push_back(chunk{
                     std::string(tag, 4),
                     len ? scl2::bytearray(data.data() + body, len) : scl2::bytearray{}
@@ -498,16 +515,10 @@ png png::decode(const scl2::bytearray& data) {
         }
     }
 
-    // ── reject absurd geometry, then inflate ─────────────────────────
-    // A corrupt IHDR can claim huge dimensions; refuse before anything is
-    // allocated. The size check below additionally requires the inflated
-    // stream to really be that large, so a bogus header fails fast.
-    if (static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > max_pixels)
-        throw std::runtime_error("png::decode: image too large to materialise (over 2^30 pixels)");
-
-    const scl2::bytearray raw = scl2::zlib::decompress(idat);
-
-    if (raw.size() < expected_raw_size(w, h, channels, depth, out.m_info.interlaced))
+    const size_t expected = expected_raw_size(w, h, channels, depth, out.m_info.interlaced);
+    check_limit(limit_kind::output_bytes, limits.max_output_bytes, expected);
+    const auto raw = zlib::decompress(idat, {.max_output_bytes = expected});
+    if (raw.size() != expected)
         throw std::runtime_error("png::decode: pixel data is truncated");
 
     // `resize` clears the buffer and arms the geometry; the spans returned by

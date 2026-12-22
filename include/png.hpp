@@ -45,6 +45,7 @@
 */
 
 #pragma once
+#include "memory_limits.hpp"
 
 #include <cstdint>
 #include <string>
@@ -126,6 +127,10 @@ public:
     /// @throws std::runtime_error if the stream is malformed or uses an
     ///         unsupported feature.
     static png decode(const scl2::bytearray& data);
+
+    using memory_limits_type = memory_limits;
+    static png decode(const bytearray& data, const memory_limits& limits);
+    static png load(const bytearray& data, const memory_limits& limits) { return decode(data, limits); }
 
     /// @brief Alias of decode(), following the library's `load()` naming.
     static png load(const scl2::bytearray& data) { return decode(data); }

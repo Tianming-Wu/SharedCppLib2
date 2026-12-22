@@ -5,8 +5,8 @@
     It is deliberately lightweight: compression uses fixed-Huffman blocks with
     a bounded LZ77 match finder, and automatically falls back to stored
     (uncompressed) blocks when compression would not help. Decompression is a
-    full DEFLATE inflate (stored / fixed / dynamic blocks), so any standard
-    zlib / gzip / PNG-produced stream can be decoded.
+    DEFLATE inflate (stored / fixed / dynamic blocks) for a single zlib stream.
+    Preset dictionaries, gzip framing and trailing data are unsupported.
 
     The class `scl2::zlib` is a provider for compression_api.hpp:
 
@@ -20,6 +20,7 @@
 #pragma once
 
 #include "compression_api.hpp"
+#include "memory_limits.hpp"
 #include "bytearray.hpp"
 
 namespace scl2 {
@@ -36,14 +37,18 @@ public:
     /// @brief Decompress a zlib stream back to the original bytes.
     /// @throws std::runtime_error if the data is not a valid zlib stream.
     static scl2::bytearray decompress(const scl2::bytearray& data);
+    using memory_limits_type = memory_limits;
+    static scl2::bytearray decompress(const scl2::bytearray& data, const memory_limits& limits);
 
     /// @brief Streaming codec. Compress direction emits DEFLATE blocks as
     ///        input is fed (constant memory); end() flushes the tail block.
-    ///        Decompress direction buffers until a full zlib stream is
-    ///        present, then emits the decoded bytes.
+    ///        Decompression consumes chunks incrementally and retains the output
+    ///        until Adler-32 verification. Discard the stream after a failure.
     class stream_type {
     public:
         stream_type(codec_dir dir);
+        /// Limits apply to decompression only, across all updates.
+        stream_type(codec_dir dir, const memory_limits& limits);
         ~stream_type();
 
         stream_type(const stream_type&) = delete;

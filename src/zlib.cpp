@@ -146,8 +146,9 @@ void emit_block(bit_writer& w, const uint8_t* d, size_t n, bool final) {
         w.put(static_cast<int>(t.cur & ((1u << t.n) - 1)), t.n);
     } else {
         // stored 块（须字节对齐；n 受 chunk 上限约束，恒 <=32768）
+        // BFINAL and BTYPE immediately follow the previous block's end code.
+        w.put(final ? 1 : 0, 3);
         w.align_byte();
-        w.raw_byte(static_cast<uint8_t>(final ? 1 : 0));
         w.raw_byte(static_cast<uint8_t>(n & 0xFFu));
         w.raw_byte(static_cast<uint8_t>((n >> 8) & 0xFFu));
         w.raw_byte(static_cast<uint8_t>(~n & 0xFFu));
@@ -160,7 +161,6 @@ void emit_block(bit_writer& w, const uint8_t* d, size_t n, bool final) {
 struct deflater {
     bit_writer w;
     string pending;
-    bool any = false;
 
     // final=true 时把残留输入编码成最后一块（含空输入也产出一块）
     string push(const uint8_t* p, size_t n, bool final) {
@@ -170,11 +170,10 @@ struct deflater {
             size_t base = 0;
             while (pending.size() - base > CH) {
                 emit_block(w, reinterpret_cast<const uint8_t*>(pending.data()) + base, CH, false);
-                base += CH; any = true;
+                base += CH;
             }
             emit_block(w, reinterpret_cast<const uint8_t*>(pending.data()) + base,
                        pending.size() - base, true);
-            any = true;
             pending.clear();
             // flush 残余位（<8 bit）：BFINAL 后补零到字节边界合法，
             // inflate 读到块结束符号即停止，会忽略这些填充位。
@@ -183,10 +182,12 @@ struct deflater {
                 w.cur = 0; w.n = 0;
             }
         } else {
-            while (pending.size() >= 2 * CH) {
-                emit_block(w, reinterpret_cast<const uint8_t*>(pending.data()), CH, false);
-                pending.erase(0, CH); any = true;
+            size_t base = 0;
+            while (pending.size() - base >= 2 * CH) {
+                emit_block(w, reinterpret_cast<const uint8_t*>(pending.data()) + base, CH, false);
+                base += CH;
             }
+            if (base) pending.erase(0, base);
         }
         string out;
         out.swap(w.bytes);
@@ -220,18 +221,18 @@ struct bit_reader {
         const int rem = n & 7;
         if (rem) { cur >>= rem; n -= rem; }
     }
-    void read_bytes(string& out, size_t count) {
+    void read_bytes(bytearray& out, size_t count) {
         // cur 里可能还缓冲着已经越过 p+i 的整字节（get() 是按需补字节的），
         // 所以必须先把它吐出来，否则从 p+i 读会整体错位一整个字节。
         while (count > 0 && n >= 8) {
-            out.push_back(static_cast<char>(cur & 0xFFu));
+            out.push_back(static_cast<std::byte>(cur & 0xFFu));
             cur >>= 8;
             n -= 8;
             --count;
         }
-        if (i + count > len) throw zlib_incomplete{};
+        if (count > len - i) throw zlib_incomplete{};
         if (count > 0) {
-            out.append(reinterpret_cast<const char*>(p + i), count);
+            out.append(reinterpret_cast<const std::byte*>(p + i), count);
             i += count;
         }
     }
@@ -262,6 +263,11 @@ huff_table build_table(const std::vector<int>& lens) {
     for (int l = 1; l <= 15; ++l)
         for (size_t s = 0; s < lens.size(); ++s)
             if (lens[s] == l) { h.counts[l]++; h.syms.push_back(static_cast<int>(s)); }
+    int slots = 1;
+    for (int l = 1; l <= 15; ++l) {
+        slots = slots * 2 - h.counts[l];
+        if (slots < 0) throw std::runtime_error("zlib: oversubscribed code lengths");
+    }
     return h;
 }
 
@@ -287,124 +293,163 @@ const huff_table& fixed_dist() {
 
 // ─────────────────── 原始 DEFLATE 解码 ───────────────────────────────
 
-string inflate_raw(bit_reader& in) {
-    string out;
-    const huff_table& flit = fixed_lit();
-    const huff_table& fdist = fixed_dist();
-    for (;;) {
-        const int bfinal = in.get(1);
-        const int btype = in.get(2);
-        if (btype == 0) {
-            in.align_byte();
-            const int len = in.get(16);
-            const int nlen = in.get(16);
-            if (static_cast<uint16_t>(len) != static_cast<uint16_t>(~nlen))
-                throw std::runtime_error("zlib: stored block length mismatch");
-            in.read_bytes(out, static_cast<size_t>(len));
-        } else {
-            const huff_table* lit = &flit;
-            const huff_table* dist = &fdist;
-            huff_table dyn_lit, dyn_dist;
-            if (btype == 2) {
-                // 动态哈夫曼块头（RFC1951 3.2.7）
-                const int hlit = in.get(5) + 257;
-                const int hdist = in.get(5) + 1;
-                const int hclen = in.get(4) + 4;
-                static const int order[19] = { 16,17,18,0,8,7,9,6,10,5,11,4,
-                                               12,3,13,2,14,1,15 };
-                std::vector<int> clens(19, 0);
-                for (int i = 0; i < hclen; ++i) clens[order[i]] = in.get(3);
-                const huff_table clen_table = build_table(clens);
+// A checkpoint covers one block header, symbol or trailer. Only the unfinished
+// unit is retried. Keep decoded bytes private until the checksum is verified.
+struct inflater {
+    enum class phase { header, block, stored, codes, trailer, done };
+    phase step = phase::header;
+    string pending;
+    bytearray out;
+    uint32_t bits = 0;
+    int count = 0;
+    bool last = false;
+    size_t remaining = 0;
+    huff_table dyn_lit, dyn_dist;
+    const huff_table *lit = nullptr, *dist = nullptr;
 
-                std::vector<int> lens(static_cast<size_t>(hlit + hdist), 0);
-                size_t idx = 0;
-                const size_t total = lens.size();
-                while (idx < total) {
-                    const int s = clen_table.decode(in);
-                    if (s < 16) { lens[idx++] = s; }
-                    else if (s == 16) {
-                        if (idx == 0) throw std::runtime_error("zlib: bad repeat");
-                        const int prev = lens[idx - 1];
-                        int rep = 3 + in.get(2);
-                        while (rep-- && idx < total) lens[idx++] = prev;
-                    } else if (s == 17) {
-                        int rep = 3 + in.get(3);
-                        while (rep-- && idx < total) lens[idx++] = 0;
-                    } else {
-                        int rep = 11 + in.get(7);
-                        while (rep-- && idx < total) lens[idx++] = 0;
-                    }
-                }
-                std::vector<int> lit_lens(lens.begin(), lens.begin() + hlit);
-                std::vector<int> dist_lens(lens.begin() + hlit, lens.end());
-                dyn_lit = build_table(lit_lens);
-                dyn_dist = build_table(dist_lens);
-                lit = &dyn_lit;
-                dist = &dyn_dist;
-            } else if (btype != 1) {
-                throw std::runtime_error("zlib: invalid block type");
-            }
-            // 符号解码
-            for (;;) {
-                const int sym = lit->decode(in);
-                if (sym == 256) break;
-                if (sym < 256) { out.push_back(static_cast<char>(sym)); continue; }
-                const int li = sym - 257;
-                if (li < 0 || li >= 29) throw std::runtime_error("zlib: bad length code");
-                const int length = kLenBase[li] + in.get(kLenExtra[li]);
-                const int dsym = dist->decode(in);
-                if (dsym < 0 || dsym >= 30) throw std::runtime_error("zlib: bad distance code");
-                const int distance = kDistBase[dsym] + in.get(kDistExtra[dsym]);
-                if (distance > static_cast<int>(out.size()))
-                    throw std::runtime_error("zlib: distance too far");
-                const size_t start = out.size() - static_cast<size_t>(distance);
-                for (int k = 0; k < length; ++k)     // 重叠拷贝逐字节即正确
-                    out.push_back(out[start + static_cast<size_t>(k)]);
+    void dynamic_tables(bit_reader& in) {
+        const int hlit = in.get(5) + 257;
+        const int hdist = in.get(5) + 1;
+        if (hlit > 286 || hdist > 30) throw std::runtime_error("zlib: invalid alphabet size");
+        const int hclen = in.get(4) + 4;
+        static const int order[19] = { 16,17,18,0,8,7,9,6,10,5,11,4,
+                                       12,3,13,2,14,1,15 };
+        std::vector<int> clens(19, 0);
+        for (int i = 0; i < hclen; ++i) clens[order[i]] = in.get(3);
+        const huff_table clen_table = build_table(clens);
+
+        std::vector<int> lens(static_cast<size_t>(hlit + hdist), 0);
+        size_t idx = 0;
+        const size_t total = lens.size();
+        while (idx < total) {
+            const int s = clen_table.decode(in);
+            if (s < 16) { lens[idx++] = s; }
+            else if (s == 16) {
+                if (idx == 0) throw std::runtime_error("zlib: bad repeat");
+                const int prev = lens[idx - 1];
+                int rep = 3 + in.get(2);
+                if (static_cast<size_t>(rep) > total - idx) throw std::runtime_error("zlib: excess code lengths");
+                while (rep--) lens[idx++] = prev;
+            } else if (s == 17) {
+                int rep = 3 + in.get(3);
+                if (static_cast<size_t>(rep) > total - idx) throw std::runtime_error("zlib: excess code lengths");
+                while (rep--) lens[idx++] = 0;
+            } else {
+                int rep = 11 + in.get(7);
+                if (static_cast<size_t>(rep) > total - idx) throw std::runtime_error("zlib: excess code lengths");
+                while (rep--) lens[idx++] = 0;
             }
         }
-        if (bfinal) break;
+        std::vector<int> lit_lens(lens.begin(), lens.begin() + hlit);
+        std::vector<int> dist_lens(lens.begin() + hlit, lens.end());
+        dyn_lit = build_table(lit_lens);
+        dyn_dist = build_table(dist_lens);
+        if (!lit_lens[256]) throw std::runtime_error("zlib: missing end code");
+        lit = &dyn_lit;
+        dist = &dyn_dist;
     }
-    return out;
-}
 
-// ─────────────────── zlib 容器（RFC1950） ────────────────────────────
-
-string decode_zlib(const uint8_t* p, size_t n) {
-    if (n < 6) throw std::runtime_error("zlib: stream too short");
-    const uint8_t cmf = p[0], flg = p[1];
-    if ((cmf & 0x0F) != 8) throw std::runtime_error("zlib: not deflate (CMF)");
-    if ((((static_cast<uint16_t>(cmf) << 8) | flg) % 31) != 0)
-        throw std::runtime_error("zlib: bad header checksum");
-    size_t start = 2;
-    if (flg & 0x20) {                              // preset dictionary
-        if (n < start + 4) throw std::runtime_error("zlib: stream too short");
-        start += 4;
+    void finish_block(bit_reader& in) {
+        if (last) in.align_byte();
+        step = last ? phase::trailer : phase::block;
     }
-    if (n < start + 4) throw std::runtime_error("zlib: stream too short");
-    const size_t data_end = n - 4;
-    bit_reader in{ p + start, data_end - start };
-    string out = inflate_raw(in);
-    const uint32_t want = (static_cast<uint32_t>(p[data_end]) << 24)
-                        | (static_cast<uint32_t>(p[data_end + 1]) << 16)
-                        | (static_cast<uint32_t>(p[data_end + 2]) << 8)
-                        | static_cast<uint32_t>(p[data_end + 3]);
-    adler_state ad;
-    ad.update(reinterpret_cast<const uint8_t*>(out.data()), out.size());
-    if (ad.value() != want) throw std::runtime_error("zlib: adler32 mismatch");
-    return out;
-}
 
-// 尝试完整解码；不足时 complete=false（供流式缓冲累积）
-string try_decode_zlib(const string& buf, bool& complete) {
-    try {
-        string r = decode_zlib(reinterpret_cast<const uint8_t*>(buf.data()), buf.size());
-        complete = true;
-        return r;
-    } catch (const zlib_incomplete&) {
-        complete = false;
-        return {};
+    void advance(bit_reader& in, size_t limit) {
+        switch (step) {
+        case phase::header: {
+            const int cmf = in.get(8);
+            const int flg = in.get(8);
+            if ((cmf & 15) != 8 || cmf > 127 || (cmf * 256 + flg) % 31)
+                throw std::runtime_error("zlib: invalid header");
+            if (flg & 32) throw std::runtime_error("zlib: preset dictionary unsupported");
+            step = phase::block;
+            break;
+        }
+        case phase::block: {
+            last = in.get(1) != 0;
+            const int type = in.get(2);
+            if (!type) {
+                in.align_byte();
+                remaining = in.get(16);
+                if ((remaining ^ in.get(16)) != 65535)
+                    throw std::runtime_error("zlib: stored block length mismatch");
+                check_limit(limit_kind::output_bytes, limit, out.size(), remaining);
+                step = phase::stored;
+                break;
+            }
+            if (type == 1) { lit = &fixed_lit(); dist = &fixed_dist(); }
+            else if (type == 2) dynamic_tables(in);
+            else throw std::runtime_error("zlib: invalid block type");
+            step = phase::codes;
+            break;
+        }
+        case phase::stored: {
+            const size_t take = (std::min)(remaining, in.len - in.i);
+            if (remaining && !take) throw zlib_incomplete{};
+            in.read_bytes(out, take);
+            remaining -= take;
+            if (!remaining) finish_block(in);
+            break;
+        }
+        case phase::codes: {
+            const int sym = lit->decode(in);
+            if (sym == 256) { finish_block(in); break; }
+            if (sym < 256) {
+                check_limit(limit_kind::output_bytes, limit, out.size(), 1);
+                out.push_back(static_cast<std::byte>(sym));
+                break;
+            }
+            const int li = sym - 257;
+            if (li < 0 || li >= 29) throw std::runtime_error("zlib: bad length code");
+            const int length = kLenBase[li] + in.get(kLenExtra[li]);
+            const int dsym = dist->decode(in);
+            if (dsym < 0 || dsym >= 30) throw std::runtime_error("zlib: bad distance code");
+            const int distance = kDistBase[dsym] + in.get(kDistExtra[dsym]);
+            if (static_cast<size_t>(distance) > out.size())
+                throw std::runtime_error("zlib: distance too far");
+            check_limit(limit_kind::output_bytes, limit, out.size(), length);
+            const size_t start = out.size() - static_cast<size_t>(distance);
+            for (int k = 0; k < length; ++k)     // 重叠拷贝逐字节即正确
+                out.push_back(out[start + static_cast<size_t>(k)]);
+            break;
+        }
+        case phase::trailer: {
+            uint32_t want = 0;
+            for (int i = 0; i < 4; ++i) want = (want << 8) | in.get(8);
+            adler_state ad;
+            ad.update(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+            if (ad.value() != want) throw std::runtime_error("zlib: adler32 mismatch");
+            step = phase::done;
+            break;
+        }
+        case phase::done: break;
+        }
     }
-}
+
+    bool feed(const bytearray& data, size_t limit) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+        size_t size = data.size();
+        if (!pending.empty()) {
+            if (size) pending.append(reinterpret_cast<const char*>(bytes), size);
+            bytes = reinterpret_cast<const uint8_t*>(pending.data());
+            size = pending.size();
+        }
+        bit_reader in{bytes, size, 0, bits, count};
+        while (step != phase::done) {
+            const auto checkpoint = in;
+            try { advance(in, limit); }
+            catch (const zlib_incomplete&) {
+                bits = checkpoint.cur;
+                count = checkpoint.n;
+                if (size == checkpoint.i) pending.clear();
+                else pending.assign(reinterpret_cast<const char*>(bytes + checkpoint.i), size - checkpoint.i);
+                return false;
+            }
+        }
+        if (in.i != size) throw std::runtime_error("zlib: trailing bytes");
+        return true;
+    }
+};
 
 } // namespace
 
@@ -417,11 +462,16 @@ struct zlib::stream_type::Impl {
     string head = "\x78\x9c";      // zlib 头（首个输出字节前发出）
     bool header_done = false;
     bool ended = false;
-    string inbuf;                  // 解压方向：累积输入
-    bool dec_done = false;         // 解压方向：已完成整段解码
+    inflater decoder;
+    memory_limits limits;
+    size_t received = 0;
 };
 
-zlib::stream_type::stream_type(codec_dir dir) : m_(new Impl) { m_->dir = dir; }
+zlib::stream_type::stream_type(codec_dir dir) : stream_type(dir, {}) {}
+zlib::stream_type::stream_type(codec_dir dir, const memory_limits& limits) : m_(new Impl) {
+    m_->dir = dir;
+    m_->limits = limits;
+}
 zlib::stream_type::~stream_type() { delete m_; }
 
 scl2::bytearray zlib::stream_type::update(const scl2::bytearray& data)
@@ -437,12 +487,17 @@ scl2::bytearray zlib::stream_type::update(const scl2::bytearray& data)
         }
         return scl2::bytearray(o);
     } else {
-        m_->inbuf.append(reinterpret_cast<const char*>(data.data()), data.size());
-        if (m_->dec_done) throw std::runtime_error("zlib: stream already finished");
-        bool complete = false;
-        string r = try_decode_zlib(m_->inbuf, complete);
-        if (complete) { m_->inbuf.clear(); m_->dec_done = true; return scl2::bytearray(r); }
-        return {};
+        auto& decoder = m_->decoder;
+        if (decoder.step == inflater::phase::done) throw std::runtime_error("zlib: stream already finished");
+        try {
+            check_limit(limit_kind::input_bytes, m_->limits.max_input_bytes, m_->received, data.size());
+            m_->received += data.size();
+            if (!decoder.feed(data, m_->limits.max_output_bytes)) return {};
+            return std::move(decoder.out);
+        } catch (...) {
+            m_->ended = true;
+            throw;
+        }
     }
 }
 
@@ -463,13 +518,8 @@ scl2::bytearray zlib::stream_type::end()
         o.push_back(static_cast<char>(v & 0xFFu));
         return scl2::bytearray(o);
     } else {
-        if (m_->dec_done) return {};
-        bool complete = false;
-        string r = try_decode_zlib(m_->inbuf, complete);
-        if (!complete) throw std::runtime_error("zlib: truncated stream");
-        m_->inbuf.clear();
-        m_->dec_done = true;
-        return scl2::bytearray(r);
+        if (m_->decoder.step != inflater::phase::done) throw std::runtime_error("zlib: truncated stream");
+        return {};
     }
 }
 
@@ -489,15 +539,15 @@ scl2::bytearray zlib::compress(const scl2::bytearray& data)
     return scl2::bytearray(out);
 }
 
-scl2::bytearray zlib::decompress(const scl2::bytearray& data)
-{
-    string r;
-    try {
-        r = decode_zlib(reinterpret_cast<const uint8_t*>(data.data()), data.size());
-    } catch (const zlib_incomplete&) {
-        throw std::runtime_error("zlib: truncated stream");
-    }
-    return scl2::bytearray(r);
+scl2::bytearray zlib::decompress(const bytearray& data) {
+    return decompress(data, {});
+}
+
+scl2::bytearray zlib::decompress(const bytearray& data, const memory_limits& limits) {
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, data.size());
+    inflater decoder;
+    if (!decoder.feed(data, limits.max_output_bytes)) throw std::runtime_error("zlib: truncated stream");
+    return std::move(decoder.out);
 }
 
 } // namespace scl2
