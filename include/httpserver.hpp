@@ -16,6 +16,7 @@
 #include "http.hpp"
 
 #include <functional>
+#include <chrono>
 #include <map>
 #include <string>
 #include <memory>
@@ -28,6 +29,18 @@ class server;
 /// @brief HTTP route handler function type
 /// Takes a request and returns a response body (status and headers can be set separately)
 using route_handler = std::function<std::string(const request&)>;
+
+struct server_limits {
+    std::size_t max_connections = std::size_t(-1);
+    std::size_t max_total_buffered_bytes = std::size_t(-1);
+    // Zero disables a timeout. Timeouts are checked on tick().
+    std::chrono::milliseconds header_timeout{}, body_timeout{}, idle_timeout{}, write_timeout{};
+
+    static constexpr server_limits untrusted() {
+        using namespace std::chrono_literals;
+        return {128, 64u << 20, 10s, 60s, 30s, 60s};
+    }
+};
 
 /// @brief HTTP server that handles HTTP protocol on top of TCP
 class server {
@@ -54,6 +67,9 @@ public:
     /// @return Number of new clients accepted, or -1 if not running
     int tick();
 
+    void set_limits(const server_limits& limits) { m_limits = limits; }
+    std::size_t buffered_bytes() const noexcept { return m_buffered; }
+    std::size_t connection_count() const noexcept { return m_clients.size(); }
     uint16_t port() const;
     network_address address() const;
 
@@ -63,7 +79,19 @@ private:
 
     tcp::server m_tcp_server;
     std::map<std::pair<http_method, std::string>, route_handler> m_routes;
-    std::map<tcp::client_id, std::string> m_client_buffers; // Partial HTTP requests
+    using clock = std::chrono::steady_clock;
+    struct client_state {
+        clock::time_point started = clock::now(), active = started;
+        std::string buffer;
+        std::size_t body_start = 0, expected = 0, sent = 0;
+        bool writing = false;
+    };
+    std::map<tcp::client_id, client_state> m_clients;
+    std::size_t m_buffered = 0;
+    server_limits m_limits;
+    void close(tcp::client_id id);
+    void reply(tcp::client_id id, const response& resp);
+    void flush(tcp::client_id id);
 
     static constexpr std::size_t max_header_size = 64u * 1024u;
     static constexpr std::size_t max_body_size = 8u * 1024u * 1024u;

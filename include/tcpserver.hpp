@@ -6,6 +6,7 @@
 */
 
 #pragma once
+#include <string_view>
 
 #include "network.hpp"
 #include "tcp.hpp"
@@ -48,6 +49,8 @@ public:
     scl2::bytearray readAll() override final;
 
     size_t write(const scl2::bytearray& data) override final;
+    /// Nonblocking. Zero with valid() means retry later.
+    size_t write_some(std::string_view bytes);
 
     bool valid() override final;
 

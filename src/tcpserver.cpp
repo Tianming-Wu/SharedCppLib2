@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 
 extern int _n_sock;
@@ -99,16 +100,28 @@ size_t server_client_handler::write(const scl2::bytearray &data)
         return 0;
     }
 
-    int sent = ::send(
-        m_client_info.socket,
-        reinterpret_cast<const char*>(data.data()),
-        static_cast<int>(data.size()),
-        0
-    );
-    if (sent <= 0) {
-        return 0;
-    }
-    return static_cast<size_t>(sent);
+    return write_some({reinterpret_cast<const char*>(data.data()), data.size()});
+}
+
+size_t server_client_handler::write_some(std::string_view bytes)
+{
+    if (!valid() || bytes.empty()) return 0;
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    const int sent = ::send(m_client_info.socket, bytes.data(),
+                            static_cast<int>((std::min<size_t>)(bytes.size(), INT_MAX)), flags);
+    if (sent > 0) return static_cast<size_t>(sent);
+#ifdef OS_WINDOWS
+    const int error = WSAGetLastError();
+    if (error == WSAEWOULDBLOCK || error == WSAEINTR) return 0;
+#else
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
+#endif
+    close_socket(m_client_info.socket);
+    m_client_info.socket = invalid_socket;
+    return 0;
 }
 
 bool server_client_handler::valid()
@@ -388,7 +401,17 @@ int server::tick()
     ::ioctl(client_socket, FIONBIO, &non_blocking);
 #endif
 
-    client_id new_id = m_next_client_id++;
+#ifndef OS_WINDOWS
+    if (client_socket >= FD_SETSIZE) {
+        close_socket(client_socket);
+        return 0;
+    }
+#endif
+    client_id new_id;
+    do {
+        new_id = m_next_client_id;
+        m_next_client_id = new_id == INT_MAX ? 1 : new_id + 1;
+    } while (m_clients.count(new_id));
     auto [it, inserted] = m_clients.try_emplace(new_id);
     it->second.id = new_id;
     it->second.socket = client_socket;
