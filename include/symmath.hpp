@@ -41,7 +41,7 @@ enum class type {
     matrix, vector, special,
     add, multiply, divide,
     power,
-    constant, variable, function, derivative,    // 变量与符号函数（sin/cos…），保留为树节点
+    constant, variable, function, derivative, integral,    // 变量与符号函数（sin/cos…），保留为树节点
 };
 
 enum class constant_id { pi, e };
@@ -88,6 +88,7 @@ const function_signature* find_function_signature(std::string_view name);
 // a+b+c 能自动拼成同一个列表；同时嵌套 add 子项仍可存在，显式分组
 // (a+b)+c 也能被表示。
 struct derivative_node;
+struct integral_node;
 struct complex_node;
 struct power_node;
 struct sum_node;
@@ -113,6 +114,12 @@ public:
     // Scalar derivative on the common differentiability domain. Other symbols are independent.
     // The result is simplified. Unknown functions retain formal partial derivatives.
     symobject diff(const symobject& variable) const;
+    // One primitive without an arbitrary additive constant, or a formal integral.
+    symobject integrate(const symobject& variable) const;
+    symobject integrate(const symobject& variable, const symobject& lower, const symobject& upper) const;
+    // Pure construction, including for LaTeX input. Bounds must be supplied as a pair.
+    static symobject integral(symobject body, symobject variable,
+                              std::optional<symobject> lower = {}, std::optional<symobject> upper = {});
     // Expand scalar sums/products and positive integer powers. Functions stay opaque.
     symobject expand() const;
     // Collect in descending powers. Throws domain_error for a non-polynomial in variable.
@@ -197,6 +204,7 @@ private:
     friend class ::scl2::latex_parser;    // LaTeX 输入解析需读取节点私有内容
     friend class simplifier;
     friend class differentiator;
+    friend class integrator;
     friend class rewriter;
     friend class algebra;
     bool contains_variable(const symobject& variable, int budget) const;
@@ -218,7 +226,8 @@ private:
         std::shared_ptr<const var_node>,        // variable（符号变量）
         std::shared_ptr<const function_node>,   // function（sin/cos…，保留不展开）
         std::shared_ptr<const derivative_node>,
-        constant_id
+        constant_id,
+        std::shared_ptr<const integral_node>
     > m_value;
 };
 
@@ -227,6 +236,11 @@ namespace constants {
 inline const symobject pi{constant_id::pi};
 inline const symobject e{constant_id::e};
 }
+
+struct integral_node {
+    symobject body, variable;
+    std::optional<symobject> lower, upper;
+};
 
 struct complex_node  { symobject real, imaginary; };
 struct power_node    { symobject base, exponent; };
@@ -289,6 +303,10 @@ public:
     symobject simplify(const symobject& expr) const;
     symobject differentiate(const symobject& expr, const symobject& variable) const;
 
+    symobject integrate(const symobject& expr, const symobject& variable) const;
+    symobject integrate(const symobject& expr, const symobject& variable,
+                        const symobject& lower, const symobject& upper) const;
+
     symobject expand(const symobject& expr) const;
     symobject collect(const symobject& expr, const symobject& variable) const;
     polynomial_coefficients coefficients(const symobject& expr, const symobject& variable) const;
@@ -318,6 +336,7 @@ private:
     friend class algebra;
     friend class simplifier;
     friend class differentiator;
+    friend class integrator;
     friend class rewriter;
     struct definition {
         size_t arity;

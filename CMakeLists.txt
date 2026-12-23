@@ -307,7 +307,7 @@ target_compile_definitions(json PUBLIC
 # 库列表
 add_library(symmath STATIC
     src/symmath.cpp src/sym_functions.cpp src/simplify.cpp
-    src/differentiate.cpp src/substitute.cpp src/algebra.cpp
+    src/differentiate.cpp src/integrate.cpp src/substitute.cpp src/algebra.cpp
 )
 target_link_libraries(symmath PUBLIC basic rational)
 

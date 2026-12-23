@@ -195,6 +195,12 @@ private:
                 if (real_str.empty()) return (im_neg ? "-" : "") + im;
                 return real_str + (im_neg ? " - " : " + ") + im;
             }
+            case sym::type::integral: {
+                const auto& f = *std::get<std::shared_ptr<const sym::integral_node>>(e.m_value);
+                std::string text = "\\int";
+                if (f.lower) text += "_{" + full(*f.lower) + "}^{" + full(*f.upper) + "}";
+                return text + "{" + full(f.body) + "}\\,\\mathrm{d}" + full(f.variable);
+            }
             case sym::type::derivative: {
                 const auto& d = *std::get<std::shared_ptr<const sym::derivative_node>>(e.m_value);
                 if (auto v = std::get_if<symobject>(&d.respect_to))
@@ -487,11 +493,24 @@ private:
             || c == '{' || c == '|';
     }
 
-    sym::symobject parse_muldiv()
+    // In the body of an integral only, dx or \mathrm{d}x ends the product.
+    size_t differential() const {
+        const size_t n = m_s.substr(m_pos).starts_with("\\mathrm{d}") ? 10 :
+                         (peek() == 'd' ? 1 : 0);
+        if (!n) return 0;
+        size_t p = m_pos + n;
+        while (p < m_s.size() && std::isspace(static_cast<unsigned char>(m_s[p]))) ++p;
+        if (p == m_s.size() || !std::isalpha(static_cast<unsigned char>(m_s[p]))) return 0;
+        if (n == 1 && p + 1 < m_s.size() && std::isalnum(static_cast<unsigned char>(m_s[p+1]))) return 0;
+        return p - m_pos;
+    }
+
+    sym::symobject parse_muldiv(bool integral_body = false)
     {
         sym::symobject left = parse_unary();
         for (;;) {
             skip_ws();
+            if (integral_body && differential()) break;
             if (peek() == '*') { ++m_pos; left = left * parse_unary(); }
             else if (peek() == '/') { ++m_pos; left = left / parse_unary(); }
             else if (at_command("cdot") || at_command("times")) {
@@ -751,7 +770,20 @@ private:
         }
         std::vector<sym::symobject> args;
         skip_ws();
-        if (!eof()) args.push_back(parse_muldiv());            // body：乘法级，遇 + - 停止
+        if (!eof()) args.push_back(parse_muldiv(name == "int"));
+        if (name == "int" && !args.empty()) {
+            if (auto n = differential()) {
+                m_pos += n;
+                auto variable = parse_atom();
+                skip_ws();
+                if (peek() == '_') {
+                    ++m_pos;
+                    variable = attach_subscript(std::move(variable), parse_script_arg());
+                }
+                return sym::symobject::integral(std::move(args.front()), std::move(variable),
+                                                std::move(sub), std::move(sup));
+            }
+        }
         return sym::symobject::function(name, std::move(args),
                                         std::move(sub), std::move(sup));
     }

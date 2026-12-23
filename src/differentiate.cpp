@@ -167,6 +167,11 @@ class differentiator {
         }
         case type::power: return power(e, depth);
         case type::function: return chain(e, depth);
+        case type::integral: {
+            const auto& f = get<integral_node>(e);
+            if (!f.lower && variable.structurally_equal(f.variable)) return f.body;
+            return formal(e);
+        }
         case type::derivative: {
             const auto& d = get<derivative_node>(e);
             if (auto path = std::get_if<indices>(&d.respect_to))

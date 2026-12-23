@@ -10,7 +10,7 @@ namespace scl2::sym {
 // variant 备选索引 与 语义 type 的对应：
 //   0 none, 1 integer, 2 floatpoint, 3 fraction, 4 complex,
 //   5 power, 6 add(sum), 7 multiply(product), 8 divide, 9 vector,
-//   10 variable, 11 function, 12 derivative, 13 constant
+//   10 variable, 11 function, 12 derivative, 13 constant, 14 integral
 type symobject::symtype() const
 {
     switch (m_value.index()) {
@@ -28,6 +28,7 @@ type symobject::symtype() const
         case 11: return type::function;
         case 12: return type::derivative;
         case 13: return type::constant;
+        case 14: return type::integral;
         default: return type::none;
     }
 }
@@ -43,7 +44,7 @@ bool symobject::is_operation() const
 {
     const type t = symtype();
     return t == type::add || t == type::multiply
-        || t == type::divide || t == type::power || t == type::derivative;
+        || t == type::divide || t == type::power || t == type::derivative || t == type::integral;
 }
 
 bool symobject::is_array_operation() const
@@ -331,6 +332,14 @@ int symobject::compare(const symobject& a, const symobject& b)
             auto& y = *std::get<std::shared_ptr<const divide_node>>(b.m_value);
             if (int c = compare(x.numerator, y.numerator)) return c;
             return compare(x.denominator, y.denominator);
+        }
+        case type::integral: {
+            const auto& x = *std::get<std::shared_ptr<const integral_node>>(a.m_value);
+            const auto& y = *std::get<std::shared_ptr<const integral_node>>(b.m_value);
+            if (int c = compare(x.variable, y.variable)) return c;
+            if (int c = cmp_optional(x.lower, y.lower)) return c;
+            if (int c = cmp_optional(x.upper, y.upper)) return c;
+            return compare(x.body, y.body);
         }
         case type::derivative: {
             const auto& x = *std::get<std::shared_ptr<const derivative_node>>(a.m_value);

@@ -54,6 +54,10 @@ class rewriter {
             return (f.subscript && has(*f.subscript)) || (f.superscript && has(*f.superscript))
                 || std::ranges::any_of(f.args, has);
         }
+        case type::integral: {
+            const auto& f = get<integral_node>(e);
+            return has(f.variable) || has(f.body) || (f.lower && (has(*f.lower) || has(*f.upper)));
+        }
         case type::derivative: {
             const auto& d = get<derivative_node>(e);
             auto v = std::get_if<S>(&d.respect_to);
@@ -74,6 +78,14 @@ class rewriter {
             throw std::invalid_argument("substitution: unsupported bound variable");
         const S& index = lower.args[0];
         const S& body = f.args.front();
+        auto [new_body, bound] = scoped(e, index, body, depth);
+        auto rhs = visit(lower.args[1], depth + 2);
+        auto upper = f.superscript;
+        if (upper) upper = visit(*upper, depth + 1);
+        return S::function(f.name, {new_body}, S::function(lower.name, {bound, rhs}), upper);
+    }
+
+    std::pair<S,S> scoped(const S& e, const S& index, const S& body, int depth) {
         bindings local;
         bool capture = false;
         for (const auto& [key, value] : values) {
@@ -94,10 +106,21 @@ class rewriter {
             local.emplace_back(index, bound);
         }
         auto new_body = local.empty() ? body : rewriter(local, limit).visit(body, depth + 1);
-        auto rhs = visit(lower.args[1], depth + 2);
-        auto upper = f.superscript;
-        if (upper) upper = visit(*upper, depth + 1);
-        return S::function(f.name, {new_body}, S::function(lower.name, {bound, rhs}), upper);
+        return {new_body, bound};
+    }
+
+    S integral(const S& e, int depth) {
+        const auto& f = get<integral_node>(e);
+        if (ctx || values.empty()) return e;
+        if (!f.lower) {
+            for (const auto& [key, value] : values)
+                if (key.structurally_equal(f.variable) ||
+                    (contains(f.body, key, limit - depth) && contains(value, f.variable, limit - depth)))
+                    throw std::invalid_argument("cannot replace or capture a formal primitive's variable");
+            return S::integral(visit(f.body, depth + 1), f.variable);
+        }
+        auto [body, bound] = scoped(e, f.variable, f.body, depth);
+        return S::integral(body, bound, visit(*f.lower, depth + 1), visit(*f.upper, depth + 1));
     }
 
     S function(const S& e, int depth) {
@@ -144,6 +167,7 @@ class rewriter {
                 if (e.structurally_equal(key)) return value;
             return e;
         case type::function: return function(e, depth);
+        case type::integral: return integral(e, depth);
         case type::add: case type::multiply: case type::vector: {
             const auto& src = e.symtype() == type::add ? get<sum_node>(e).terms :
                 e.symtype() == type::multiply ? get<product_node>(e).factors : get<list>(e);

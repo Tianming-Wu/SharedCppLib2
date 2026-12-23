@@ -428,6 +428,13 @@ private:
             const auto& p = get<power_node>(e);
             return power(visit(p.base, depth + 1), visit(p.exponent, depth + 1));
         }
+        case type::integral: {
+            const auto& f = get<integral_node>(e);
+            auto local = ctx;
+            local.config.max_depth -= depth + 1;
+            if (f.lower) return local.integrate(f.body, f.variable, *f.lower, *f.upper);
+            return local.integrate(f.body, f.variable);
+        }
         case type::function: return function(e, depth);
         case type::complex: {
             const auto& c = get<complex_node>(e);
