@@ -172,7 +172,7 @@ protected:
             [receiver, slot](const std::shared_ptr<connection>& conn) {
                 return conn->receiver == receiver && conn->slot == slot;
             });
-        
+
         if (it != m_wiring->links.end()) {
             m_wiring->links.erase(it);
         }
@@ -241,7 +241,7 @@ public:
 
     // Event handling, override this to handle events.
     virtual void onEvent([[maybe_unused]] event* e) {}
-    
+
     /// Borrow e for one immediate delivery. True iff onEvent ran.
     bool sendEvent(event* e);
     /// Queue one owned event, even on the owner thread. True iff accepted.

@@ -3,6 +3,7 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Integrated [SCL2EventSubsystem](event/README.md) as optional `event/` sources with thread-affine delivery, language notifications and Windows pipe readiness. Build with `SCL2_BUILD_EVENT=ON` or configure `event/` alone. Removed the global `SCL2_EVENT_SUBSYSTEM` variant and `scl2mode.hpp`. Rebuild consumers against the ordinary library.
 - Added overlapping argument groups, handle-based dependencies and conditional rules checked against converted values before assignment.
 - Breaking change in [arguments](doc/arguments.md). Declare parameters before parsing and move `argc, argv` to `parse()`. Typed handles support both external and parser-owned values. Added positional arguments, nested commands, generated help and structured diagnostics.
 - Added opt-in [memory limits](doc/memory_limits.md) for JSON, JSON2, TOML, XML2, PNG, zlib and XKeyDB, plus limits for HTTP servers and delimiter framing. Rebuild consumers because the layout of several classes changed.

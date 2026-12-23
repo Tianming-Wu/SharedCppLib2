@@ -2,24 +2,49 @@
 #include "base.hpp"
 #include "context.hpp"
 
-#include <SharedCppLib2/platform.hpp>
+#ifdef SCL2EVENT_USE_PLATFORM
+#include "platform.hpp"
+#endif
 
 namespace scl2::event {
 
 namespace {
     std::atomic<std::shared_ptr<detail::context>> mainContext;
+#ifndef SCL2EVENT_USE_PLATFORM
+    fs::path executablePath;
+    void rememberPath(const fs::path& path)
+    {
+        std::error_code ec;
+        auto absolute = fs::absolute(path, ec);
+        executablePath = ec ? path : absolute;
+    }
+#endif
 }
 
 std::atomic<application*> application::s_instance{ nullptr };
 
-application::application(int, char**) : application() {}
-application::application(int, wchar_t**) : application() {}
+application::application([[maybe_unused]] int argc, [[maybe_unused]] char** argv) : application()
+{
+#ifndef SCL2EVENT_USE_PLATFORM
+    if (argc > 0 && argv && argv[0]) rememberPath(argv[0]);
+#endif
+}
+
+application::application([[maybe_unused]] int argc, [[maybe_unused]] wchar_t** argv) : application()
+{
+#ifndef SCL2EVENT_USE_PLATFORM
+    if (argc > 0 && argv && argv[0]) rememberPath(argv[0]);
+#endif
+}
 
 application::application()
 {
     application* expected = nullptr;
     if (!s_instance.compare_exchange_strong(expected, this))
         throw std::runtime_error("Only one instance of application is allowed.");
+#ifndef SCL2EVENT_USE_PLATFORM
+    executablePath.clear();
+#endif
     mainContext.store(m_loop.m_context);
 }
 
@@ -65,8 +90,13 @@ std::shared_ptr<void> application::watch(native_handle handle, std::function<voi
     return ctx ? ctx->watch(handle, std::move(ready)) : nullptr;
 }
 
+#ifdef SCL2EVENT_USE_PLATFORM
 fs::path application::applicationPath() { return platform::executable_path(); }
 fs::path application::applicationDir() { return platform::executable_dir(); }
+#else
+fs::path application::applicationPath() { return executablePath; }
+fs::path application::applicationDir() { return executablePath.parent_path(); }
+#endif
 
 void application::exit(int code)
 {

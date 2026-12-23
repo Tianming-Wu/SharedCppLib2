@@ -16,7 +16,7 @@ using namespace std::chrono_literals;
 
 using namespace scl2::event;
 
-#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
+#include "diagnostics.hpp"
 
 struct source : object {
     signal<const std::string&> changed;
@@ -553,23 +553,33 @@ void broadcastMigration()
 
 int main()
 {
-    targetedEvents();
-    canceledEvents();
-    eventMigration();
-    broadcastMutation();
-    filterAndReentry();
-    changedAncestorAndReusedAddress();
-    broadcastMigration();
-    lifetime();
-    workerLoop();
-    migration();
-    externalLoop();
-    timerRouting();
-    migrateDueTimer();
-    asyncResults();
-    migrateWhilePosting();
-    shutdownRace();
+    testDiagnostics();
+    const char* stage = "startup";
+    try {
+        RUN_TEST(targetedEvents);
+        RUN_TEST(canceledEvents);
+        RUN_TEST(eventMigration);
+        RUN_TEST(broadcastMutation);
+        RUN_TEST(filterAndReentry);
+        RUN_TEST(changedAncestorAndReusedAddress);
+        RUN_TEST(broadcastMigration);
+        RUN_TEST(lifetime);
+        RUN_TEST(workerLoop);
+        RUN_TEST(migration);
+        RUN_TEST(externalLoop);
+        RUN_TEST(timerRouting);
+        RUN_TEST(migrateDueTimer);
+        RUN_TEST(asyncResults);
+        RUN_TEST(migrateWhilePosting);
+        RUN_TEST(shutdownRace);
 #ifdef _WIN32
-    nativeWait();
+        RUN_TEST(nativeWait);
 #endif
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s: %s\n", stage, e.what());
+        return 1;
+    } catch (...) {
+        std::fprintf(stderr, "%s: unknown exception\n", stage);
+        return 1;
+    }
 }

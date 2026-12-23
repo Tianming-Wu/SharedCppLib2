@@ -6,6 +6,8 @@ Other languages: [中文](README-zh_CN.md)
 
 **Project Page**: [GitHub Repository](https://github.com/Tianming-Wu/SharedCppLib2)
 
+The [event subsystem](event/README.md) is optional. Enable it with `-DSCL2_BUILD_EVENT=ON` or build it independently with `cmake -S event -B build/event-only`.
+
 > [!NOTE]
 > This library is a dependency for many of my projects. You need to install it first to use those projects, or utilize [automatic dependency fetching](doc/cmake/autofetch.md).
 

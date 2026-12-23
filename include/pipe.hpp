@@ -31,7 +31,6 @@
 #include "basics.hpp"
 #include "bytearray.hpp"
 #include "engineering.hpp"
-#include "scl2mode.hpp"
 #include "stream.hpp"
 #include "typemask.hpp"
 
@@ -41,6 +40,8 @@
 #include <string>
 
 namespace scl2::pipe {
+
+namespace detail { struct read_access; }
 
 // forward declaration
 class permissions;
@@ -191,6 +192,7 @@ public:
     void* nativeHandle() const;
 
 private:
+    friend struct detail::read_access;
     // Adds this connection's cancel events to a wait array, for the waits in the implementation.
     // void**, because the header stays free of Windows types: a HANDLE is a void*.
     size_t appendCancelEvents(void** waits, size_t count) const;
@@ -337,6 +339,7 @@ public:
     void setPipeMode(mode pipe_mode);
 
 private:
+    friend struct detail::read_access;
     // Adds this connection's cancel events to a wait array, for the waits in the implementation.
     // void**, because the header stays free of Windows types: a HANDLE is a void*.
     size_t appendCancelEvents(void** waits, size_t count) const;

@@ -6,6 +6,8 @@ Other languages: [English](README.md)
 
 **项目页面**: [GitHub 仓库](https://github.com/Tianming-Wu/SharedCppLib2)
 
+[事件子系统](event/README.md) 默认关闭。使用 `-DSCL2_BUILD_EVENT=ON` 随库构建，或执行 `cmake -S event -B build/event-only` 独立构建。
+
 > [!NOTE]
 > 这个库是我许多项目的依赖项。您需要先安装此库才能使用那些项目，或者利用[自动依赖获取](doc/zh_CN/cmake/_autofetch.md)功能。
 

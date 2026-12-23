@@ -23,13 +23,18 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 # MSVC reads the sources in the system code page unless told otherwise.
-if(MSVC)
+if(MSVC AND NOT SCL2EVENT_INTEGRATED)
     add_compile_options(/utf-8)
 endif()
 
-# This project assumes that you have installed scl2 on your computer.
-# If you want the fetch to be automatic, see https://github.com/Tianming-Wu/SharedCppLib2/tree/main/doc/cmake/autofetch.md
-find_package(SharedCppLib2 REQUIRED)
+# Only the parent build provides SCL2 modules. A standalone build never
+# probes the host for a previously installed SharedCppLib2.
+if(SCL2EVENT_INTEGRATED)
+    set(SCL2EVENT_DEPENDENCY "include(CMakeFindDependencyMacro)
+find_dependency(SharedCppLib2)")
+else()
+    set(SCL2EVENT_DEPENDENCY "")
+endif()
 
 # ── layout ────────────────────────────────────────────────────────────────
 # core/  the loop itself: application, object, signal, timer, thread
@@ -48,6 +53,9 @@ set(SCL2EVENT_LIBDIR "${CMAKE_INSTALL_LIBDIR}/scl2event")
 add_subdirectory(core)
 add_subdirectory(utils)
 add_subdirectory(ui)
+if(SCL2EVENT_INTEGRATED)
+    add_subdirectory(modules)
+endif()
 
 # The umbrella header, which pulls in what a program usually wants.
 install(FILES include/evs.hpp DESTINATION ${SCL2EVENT_HEADERDIR})
@@ -84,4 +92,13 @@ if(SCL2EVENT_BUILD_TESTS)
     target_link_libraries(event_tests PRIVATE scl2event::utils)
     add_test(NAME events COMMAND event_tests)
     set_tests_properties(events PROPERTIES TIMEOUT 15)
+    if(SCL2EVENT_INTEGRATED)
+        add_executable(scl2event_integration tests/integration.cpp)
+        target_link_libraries(scl2event_integration PRIVATE scl2event::i18n)
+        if(WIN32)
+            target_link_libraries(scl2event_integration PRIVATE scl2event::pipe)
+        endif()
+        add_test(NAME events.integration COMMAND scl2event_integration)
+        set_tests_properties(events.integration PROPERTIES TIMEOUT 15)
+    endif()
 endif()
