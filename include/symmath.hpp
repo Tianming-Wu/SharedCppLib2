@@ -41,8 +41,10 @@ enum class type {
     matrix, vector, special,
     add, multiply, divide,
     power,
-    variable, function, derivative,    // 变量与符号函数（sin/cos…），保留为树节点
+    constant, variable, function, derivative,    // 变量与符号函数（sin/cos…），保留为树节点
 };
+
+enum class constant_id { pi, e };
 
 // Construction preserves the expression, not the original spelling.
 // Only run() / context::simplify() collect scalar factors and like terms.
@@ -108,6 +110,11 @@ public:
     // Scalar derivative on the common differentiability domain. Other symbols are independent.
     // The result is simplified. Unknown functions retain formal partial derivatives.
     symobject diff(const symobject& variable) const;
+    // Simultaneous substitution. Inserted values are not revisited or simplified.
+    using bindings = std::vector<std::pair<symobject, symobject>>;
+    symobject substitute(const symobject& variable, const symobject& value) const;
+    symobject substitute(const bindings& values) const;
+    explicit symobject(constant_id c) : m_value(c) {}
     static symobject partial(symobject call, std::vector<size_t> indices);
     // 同 run()，但以给定策略配置驱动（默认配置下与 run() 等价）。
     symobject run(const run_config& cfg) const;
@@ -183,6 +190,7 @@ private:
     friend class ::scl2::latex_parser;    // LaTeX 输入解析需读取节点私有内容
     friend class simplifier;
     friend class differentiator;
+    friend class rewriter;
     // 结构全序（供 run() 内 canonical 排序 / 同类项 key 使用；只读，不改树）
     static int compare(const symobject& a, const symobject& b);
 
@@ -200,11 +208,17 @@ private:
         std::shared_ptr<const std::vector<symobject>>, // vector
         std::shared_ptr<const var_node>,        // variable（符号变量）
         std::shared_ptr<const function_node>,   // function（sin/cos…，保留不展开）
-        std::shared_ptr<const derivative_node>
+        std::shared_ptr<const derivative_node>,
+        constant_id
     > m_value;
 };
 
 // —— 语义节点完整定义（此处 symobject 已完整）——
+namespace constants {
+inline const symobject pi{constant_id::pi};
+inline const symobject e{constant_id::e};
+}
+
 struct complex_node  { symobject real, imaginary; };
 struct power_node    { symobject base, exponent; };
 struct sum_node      { std::vector<symobject> terms; };     // n 元加法
@@ -242,13 +256,24 @@ public:
 
     // The callback supplies a partial derivative at the given arguments.
     // The engine multiplies it by the corresponding inner derivative.
+    // Formula definitions are expanded before simplification and differentiation.
+    void define_function(std::string name, std::vector<symobject> parameters, symobject body);
+    symobject evaluate(const symobject& expr, const symobject::bindings& values) const;
     void register_function(std::string name, size_t arity, partial_rule rule);
     symobject function(std::string name, std::vector<symobject> args) const;
 
 private:
     friend class simplifier;
     friend class differentiator;
-    struct definition { size_t arity; partial_rule partial; };
+    friend class rewriter;
+    struct definition {
+        size_t arity;
+        partial_rule partial;
+        std::vector<symobject> parameters{};
+        std::optional<symobject> body{};
+    };
+    bool has_bodies_ = false;
+    symobject expand_calls(const symobject& expr) const;
     std::map<std::string, definition, std::less<>> definitions_;
     const definition* lookup(std::string_view name, size_t arity) const;
     std::set<std::string> real_, positive_;

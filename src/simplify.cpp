@@ -94,7 +94,7 @@ class simplifier {
     // is known. In particular 0*(1/x) must retain the hole at x = 0.
     static bool total(const expr& e) {
         switch (e.symtype()) {
-        case type::integer: case type::fraction: case type::variable: return true;
+        case type::integer: case type::fraction: case type::constant: case type::variable: return true;
         case type::floatpoint: return std::isfinite(floating(e));
         case type::complex: {
             const auto& c = get<complex_node>(e);
@@ -312,6 +312,34 @@ class simplifier {
         return unary("sqrt", std::move(arg));
     }
 
+    // Exact multiples of pi on the 30 and 45 degree grids. Reduce the
+    // numerator before scaling so even very large integer periods are safe.
+    static std::optional<expr> angle(std::string_view name, const expr& x) {
+        rational q(1);
+        if (x.symtype() == type::multiply) {
+            const auto& factors = get<product_node>(x).factors;
+            if (factors.size() != 2 || !factors.back().structurally_equal(constants::pi)) return {};
+            auto factor = factors.front().exact_value();
+            if (!factor) return {};
+            q = *factor;
+        } else if (!x.structurally_equal(constants::pi)) return {};
+        const I d = q.denominator();
+        if (12 % d) return {};
+        I unit = (q.numerator() % (2 * d)) * (12 / d);
+        if (name == "cos") unit += 6;
+        unit = (unit + 24) % 24;
+        const bool negative = unit >= 12;
+        unit %= 12;
+        if (unit > 6) unit = 12 - unit;
+        const I sign = negative ? -1 : 1;
+        if (unit == 0) return expr(0);
+        if (unit == 2) return expr(rational(sign, 2));
+        if (unit == 3 || unit == 4)
+            return scale(rational(sign, 2), unary("sqrt", unit == 3 ? 2 : 3));
+        if (unit == 6) return expr(sign);
+        return {};
+    }
+
     expr function(const expr& e, int depth) const {
         const auto& f = get<function_node>(e);
         // Keep binders opaque until local symbol scopes are available.
@@ -326,6 +354,11 @@ class simplifier {
             unchanged = unchanged && arg.structurally_equal(args.back());
         }
         if (!f.subscript && !f.superscript && args.size() == 1) {
+            if (f.name == "sin" || f.name == "cos")
+                if (auto value = angle(f.name, args.front())) return *value;
+            if ((f.name == "ln" || f.name == "log") && args.front().structurally_equal(constants::e))
+                return 1;
+            if (f.name == "exp" && is(args.front(), 1)) return constants::e;
             if (f.name == "sqrt") return root(std::move(args.front()));
             if (is(args.front(), 0)) {
                 if (f.name == "sin" || f.name == "tan" || f.name == "abs") return 0;
@@ -408,7 +441,10 @@ private:
     }
 };
 
-symobject context::simplify(const symobject& e) const { return simplifier(*this).visit(e); }
+symobject context::simplify(const symobject& e) const {
+    if (has_bodies_) return simplifier(*this).visit(expand_calls(e));
+    return simplifier(*this).visit(e);
+}
 symobject symobject::run() const {
     // Immutable defaults only. Each simplify() still creates an isolated pass.
     static const context defaults;

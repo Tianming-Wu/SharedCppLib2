@@ -123,7 +123,7 @@ class differentiator {
             auto inner = visit(f.args[i], depth + 1);
             if (zero(inner)) continue;
             S outer;
-            if (previous.empty() && user) {
+            if (previous.empty() && user && user->partial) {
                 outer = user->partial(f.args, i);
                 if (outer.symtype() == type::none)
                     throw std::invalid_argument("symmath: empty partial derivative");
@@ -145,7 +145,7 @@ class differentiator {
 
     S derive(const S& e, int depth) {
         switch (e.symtype()) {
-        case type::integer: case type::fraction: case type::floatpoint: return 0;
+        case type::constant: case type::integer: case type::fraction: case type::floatpoint: return 0;
         case type::variable: return e.structurally_equal(variable) ? 1 : 0;
         case type::complex: {
             const auto& z = get<complex_node>(e);

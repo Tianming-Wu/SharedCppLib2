@@ -116,6 +116,9 @@ private:
     {
         switch (e.symtype()) {
             case sym::type::none:      return "";
+            case sym::type::constant:
+                return std::get<sym::constant_id>(e.m_value) == sym::constant_id::pi
+                    ? "\\pi" : "\\mathrm{e}";
             case sym::type::integer:   return f_int(std::get<int64_t>(e.m_value));
             case sym::type::floatpoint:return f_flt(std::get<double>(e.m_value));
             case sym::type::variable: {
@@ -334,6 +337,8 @@ private:
             if (number && !result.empty()) result += "\\cdot ";
             if (t == sym::type::add || t == sym::type::complex || t == sym::type::multiply)
                 body = "(" + body + ")";
+            if (result.ends_with("\\pi") && !body.empty() &&
+                std::isalpha(static_cast<unsigned char>(body.front()))) result += " ";
             result += body;
         }
         return result.empty() ? "1" : result;
@@ -636,6 +641,13 @@ private:
     {
         const std::string name = read_command();
 
+        if (name == "pi") return sym::constants::pi;
+        if (name == "mathrm") {
+            expect('{');
+            expect('e');
+            expect('}');
+            return sym::constants::e;
+        }
         if (name == "frac" || name == "dfrac" || name == "tfrac") {
             sym::symobject num = parse_script_arg();
             sym::symobject den = parse_script_arg();

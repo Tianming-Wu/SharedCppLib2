@@ -10,7 +10,7 @@ namespace scl2::sym {
 // variant 备选索引 与 语义 type 的对应：
 //   0 none, 1 integer, 2 floatpoint, 3 fraction, 4 complex,
 //   5 power, 6 add(sum), 7 multiply(product), 8 divide, 9 vector,
-//   10 variable, 11 function, 12 derivative
+//   10 variable, 11 function, 12 derivative, 13 constant
 type symobject::symtype() const
 {
     switch (m_value.index()) {
@@ -27,6 +27,7 @@ type symobject::symtype() const
         case 10: return type::variable;
         case 11: return type::function;
         case 12: return type::derivative;
+        case 13: return type::constant;
         default: return type::none;
     }
 }
@@ -34,7 +35,7 @@ type symobject::symtype() const
 bool symobject::is_scalar() const
 {
     const type t = symtype();
-    return t == type::integer || t == type::floatpoint
+    return t == type::constant || t == type::integer || t == type::floatpoint
         || t == type::fraction || t == type::complex;
 }
 
@@ -285,6 +286,10 @@ int symobject::compare(const symobject& a, const symobject& b)
 
     switch (ta) {
         case type::none: return 0;
+        case type::constant: {
+            auto x = std::get<constant_id>(a.m_value), y = std::get<constant_id>(b.m_value);
+            return x < y ? -1 : x > y;
+        }
         case type::integer: {
             const int64_t x = std::get<int64_t>(a.m_value);
             const int64_t y = std::get<int64_t>(b.m_value);
