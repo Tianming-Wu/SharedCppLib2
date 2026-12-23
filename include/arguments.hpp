@@ -5,6 +5,7 @@
 #include "stringlist.hpp"
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <charconv>
 #include <concepts>
@@ -79,6 +80,7 @@ template<class C>
 struct spec {
     using string = std::basic_string<C>;
     using occurrences = std::vector<occurrence<C>>;
+    basic_arguments<C>* owner = nullptr;
     std::vector<string> aliases, conflicts, dependencies;
     string description, metavar, defaultText, choiceText;
     kind type;
@@ -88,7 +90,8 @@ struct spec {
 
     virtual ~spec() = default;
     // Prepare writes only after conversion. No target is touched during validation.
-    virtual std::function<void()> prepare(const occurrences&, basic_parse_result<C>&) = 0;
+    virtual std::any prepare(const occurrences&, basic_parse_result<C>&) = 0;
+    virtual void commit(std::any& value) = 0;
 };
 
 template<class T> struct shape {
@@ -168,8 +171,7 @@ struct binding final : spec<C> {
         this->numeric = std::is_arithmetic_v<E> && !std::same_as<E, bool>;
     }
 
-    std::function<void()> prepare(const typename spec<C>::occurrences& input,
-                                  basic_parse_result<C>& result) override {
+    std::any prepare(const typename spec<C>::occurrences& input, basic_parse_result<C>& result) override {
         T next{};
         auto fail = [&](argument_errc code, string message) {
             result.status = parse_status::error;
@@ -229,15 +231,86 @@ struct binding final : spec<C> {
         }
         result.index = string::npos;
         result.value.clear();
-        return [this, value = std::move(next)]() mutable { *target = std::move(value); };
+        return std::make_any<T>(std::move(next));
+    }
+
+    void commit(std::any& value) override {
+        *target = std::move(std::any_cast<T&>(value));
     }
 };
 
+// One snapshot per parse. A missing external value has no staged value.
+struct staged {
+    size_t index;
+    std::any value;
+    bool provided() const { return index != std::string::npos; }
+};
+
+template<class C>
+using snapshot = std::map<const spec<C>*, staged>;
+
+enum class relation { atMostOne, exactlyOne, atLeastOne, allOrNone, all, none, predicate };
+
 } // namespace arg_detail
+
+namespace arg_rules {
+
+template<class C>
+class expression {
+    using state = arg_detail::snapshot<C>;
+    using predicate = std::function<bool(const state&)>;
+    std::vector<const arg_detail::spec<C>*> refs;
+    predicate test;
+    friend class basic_arguments<C>;
+
+    static expression combine(expression a, expression b, bool conjunction) {
+        a.refs.insert(a.refs.end(), b.refs.begin(), b.refs.end());
+        a.test = [left = std::move(a.test), right = std::move(b.test), conjunction](const state& s) {
+            return conjunction ? left(s) && right(s) : left(s) || right(s);
+        };
+        return a;
+    }
+public:
+    expression(const arg_detail::spec<C>* p, predicate fn) : refs{p}, test(std::move(fn)) {}
+    friend expression operator!(expression a) {
+        a.test = [fn = std::move(a.test)](const state& s) { return !fn(s); };
+        return a;
+    }
+    friend expression operator&&(expression a, expression b) {
+        return combine(std::move(a), std::move(b), true);
+    }
+    friend expression operator||(expression a, expression b) {
+        return combine(std::move(a), std::move(b), false);
+    }
+};
+
+template<class C>
+expression<C> implies(expression<C> a, expression<C> b) {
+    return !std::move(a) || std::move(b);
+}
+
+template<class Handle>
+auto present(const Handle& handle) { return handle.present(); }
+
+} // namespace arg_rules
+
+template<class C>
+class argument_rule {
+    friend class basic_arguments<C>;
+    using string = std::basic_string<C>;
+    using spec = arg_detail::spec<C>;
+    std::optional<arg_rules::expression<C>> condition;
+    std::vector<const spec*> members;
+    arg_detail::relation relation;
+    string text;
+public:
+    argument_rule& message(string value) { text = std::move(value); return *this; }
+};
 
 // Non-owning, copyable handle. Both the parser and any external target must outlive use.
 template<class T, class C = char>
 class argument_handle {
+    template<class, class> friend class argument_handle;
     friend class basic_arguments<C>;
     using string = std::basic_string<C>;
     using E = typename arg_detail::shape<T>::element;
@@ -252,6 +325,36 @@ public:
     T* operator->() { return b->target; }
     const T* operator->() const { return b->target; }
     bool provided() const { return count() != 0; }
+
+    arg_rules::expression<C> present() const {
+        return {b, [p = b](const auto& state) { return state.at(p).provided(); }};
+    }
+    // Only explicit inputs and declared defaults participate, never a retained target.
+    arg_rules::expression<C> equals(T expected) const requires std::equality_comparable<T> {
+        return {b, [p = b, expected = std::move(expected)](const auto& state) {
+            const auto& item = state.at(p);
+            if (!item.provided() && !p->fallback) return false;
+            return std::any_cast<const T&>(item.value) == expected;
+        }};
+    }
+    template<class U>
+    argument_rule<C>& conflictsWith(const argument_handle<U, C>& other) {
+        return b->owner->atMostOne(*this, other);
+    }
+    template<class U>
+    argument_rule<C>& requiresParameter(const argument_handle<U, C>& other) {
+        return requiresAll(other);
+    }
+    template<class... U>
+    argument_rule<C>& requiresAll(const argument_handle<U, C>&... other) {
+        static_assert(sizeof...(U) > 0);
+        return b->owner->group(arg_detail::relation::all, present(), {other.b...});
+    }
+    template<class... U>
+    argument_rule<C>& requiresAny(const argument_handle<U, C>&... other) {
+        static_assert(sizeof...(U) > 0);
+        return b->owner->group(arg_detail::relation::atLeastOne, present(), {other.b...});
+    }
     size_t count() const { return b->count; }
 
     argument_handle help(string text) { b->description = std::move(text); return *this; }
@@ -332,6 +435,10 @@ public:
 
 template<class C>
 class basic_arguments {
+    template<class, class> friend class argument_handle;
+    using relation = arg_detail::relation;
+    using expression = arg_rules::expression<C>;
+    using rule = argument_rule<C>;
     using names = arg_detail::names<C>;
     using spec = arg_detail::spec<C>;
     using kind = arg_detail::kind;
@@ -359,6 +466,47 @@ public:
     auto addCount(names n, T& t) { return bind<T>(std::move(n), kind::counter, &t); }
     auto addRemainder(string_type name) { return bind<tokens>(std::move(name), kind::remainder, nullptr); }
     auto addRemainder(string_type name, tokens& t) { return bind<tokens>(std::move(name), kind::remainder, &t); }
+
+    template<class... T>
+    rule& atMostOne(const argument_handle<T, C>&... h) {
+        return group(relation::atMostOne, {}, {h.b...});
+    }
+    template<class... T>
+    rule& exactlyOne(const argument_handle<T, C>&... h) {
+        return group(relation::exactlyOne, {}, {h.b...});
+    }
+    template<class... T>
+    rule& atLeastOne(const argument_handle<T, C>&... h) {
+        return group(relation::atLeastOne, {}, {h.b...});
+    }
+    template<class... T>
+    rule& allOrNone(const argument_handle<T, C>&... h) {
+        return group(relation::allOrNone, {}, {h.b...});
+    }
+    rule& require(expression predicate) {
+        return group(relation::predicate, std::move(predicate), {});
+    }
+
+    class conditional {
+        friend class basic_arguments;
+        basic_arguments& parser;
+        expression condition;
+        conditional(basic_arguments& p, expression e) : parser(p), condition(std::move(e)) {}
+    public:
+        template<class... T>
+        conditional& require(const argument_handle<T, C>&... h) {
+            static_assert(sizeof...(T) > 0);
+            parser.group(relation::all, condition, {h.b...});
+            return *this;
+        }
+        template<class... T>
+        conditional& forbid(const argument_handle<T, C>&... h) {
+            static_assert(sizeof...(T) > 0);
+            parser.group(relation::none, condition, {h.b...});
+            return *this;
+        }
+    };
+    conditional when(expression predicate) { return conditional(*this, std::move(predicate)); }
 
     void setStyle(argument_style style);
     void setVersion(string_type text) { version_ = std::move(text); }
@@ -392,6 +540,7 @@ private:
         auto item = std::make_unique<arg_detail::binding<T, C>>(external);
         item->aliases = std::move(n.list);
         item->type = type;
+        item->owner = this;
         if (type == kind::flag || type == kind::counter) item->minimum = item->maximum = 0;
         if constexpr (arg_detail::shape<T>::extent)
             item->minimum = item->maximum = arg_detail::shape<T>::extent;
@@ -404,6 +553,9 @@ private:
         registerSpec(std::move(item));
         return handle;
     }
+    rule& group(relation mode, std::optional<expression> condition, std::vector<const spec*> members);
+    bool checkRules(const arg_detail::snapshot<C>& state, result_type& result) const;
+    std::vector<std::unique_ptr<rule>> rules_;
     void registerSpec(std::unique_ptr<spec> item);
     result_type run(std::span<const string_type> argv, bool allowUnknown);
     string_type normalize(string_type name) const;

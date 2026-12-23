@@ -91,6 +91,37 @@ auto result = args.tryParse({"tool", "b", "-vv", "-Iinc", "-I", "sdk", "--", "-m
 - 子命令可以嵌套。父选项需要写在子命令之前，标记为 `.global()` 后也能在后代命令中使用。
   `commandPath()` 返回各级命令的首个注册名称。需要强制选择命令时，在相应层调用 `requireCommand()`。
 
+## 跨参数约束
+
+```cpp
+scl2::arguments args;
+auto file = args.addParameter({"-f", "--file"});
+auto stdio = args.addFlag("--stdio");
+auto type = args.addParameter("--type");
+args.atMostOne(file, stdio).message("Choose one input source");
+type.requiresParameter(file).message("--type requires --file");
+```
+
+此处允许不选输入源。若必须选择一个，将 `atMostOne` 改为 `exactlyOne`。
+两个参数互斥也可写成 `file.conflictsWith(stdio)`。用 `atLeastOne` 表达至少一个，
+用 `allOrNone` 表达全部出现或全部缺省。依赖多个参数时可用 `requiresAny` 或
+`requiresAll`。同一个句柄可以参与多条规则。集合只统计显式出现的成员，
+同一参数重复出现或用了多个别名也只算一个成员。
+
+```cpp
+using namespace scl2::arg_rules;
+auto mode = args.addParameter("--mode").choices({"file", "stream"});
+args.when(mode.equals("file")).require(file).forbid(stdio);
+args.require(implies(mode.equals("stream"), present(stdio) && !present(file)));
+```
+
+用 `!`、`&&`、`||` 和 `implies` 组合条件。`present` 只判断是否显式提供。
+`equals` 比较本次转换结果或显式默认值。参数缺省且没有声明默认值时，
+即使外部变量恰好保留了相同的值，比较也返回 false。
+所有参数转换完成后、写入目标变量前，按照注册顺序检查句柄规则，首次失败即返回。
+规则可以引用当前命令的参数和从祖先继承的全局参数。
+涉及继承选项的规则应在子命令注册，从根解析器发起解析。
+
 ## 转换与校验
 
 支持字符类型匹配的标准和 SCL2 字符串、文件路径、整数、浮点和布尔值

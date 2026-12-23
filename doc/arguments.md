@@ -96,6 +96,38 @@ auto result = args.tryParse({"tool", "b", "-vv", "-Iinc", "-I", "sdk", "--", "-m
 - Commands nest. Parent options must precede a command unless declared `.global()`.
   `commandPath()` returns canonical names. Use `requireCommand()` on each mandatory level.
 
+## Cross-argument rules
+
+```cpp
+scl2::arguments args;
+auto file = args.addParameter({"-f", "--file"});
+auto stdio = args.addFlag("--stdio");
+auto type = args.addParameter("--type");
+args.atMostOne(file, stdio).message("Choose one input source");
+type.requiresParameter(file).message("--type requires --file");
+```
+
+Here no input is required. Replace `atMostOne` with `exactlyOne` to require a source.
+`file.conflictsWith(stdio)` is equivalent to the two-member exclusion.
+Use `atLeastOne` or `allOrNone` for other groups, and `requiresAny` or
+`requiresAll` for dependencies. A handle can participate in multiple groups.
+Count each explicitly supplied handle once, even with repeated options or aliases.
+
+```cpp
+using namespace scl2::arg_rules;
+auto mode = args.addParameter("--mode").choices({"file", "stream"});
+args.when(mode.equals("file")).require(file).forbid(stdio);
+args.require(implies(mode.equals("stream"), present(stdio) && !present(file)));
+```
+
+Compose predicates with `!`, `&&`, `||` and `implies`. `present` checks explicit
+presence. `equals` compares the converted input or an explicit default.
+It returns false for omitted arguments without a declared default, even if
+the external variable retains a matching value. Handle rules run in registration
+order after conversion, before assignment. The first failure stops parsing.
+Use handles from this command or global handles inherited from ancestors.
+Register rules involving inherited options on the child and parse through the root.
+
 ## Conversion and validation
 
 Use matching standard or SCL2 strings, filesystem paths, integers, floating-point

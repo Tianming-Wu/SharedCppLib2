@@ -148,6 +148,113 @@ auto basic_arguments<C>::help() const -> string_type {
 }
 
 template<class C>
+auto basic_arguments<C>::group(relation mode, std::optional<expression> condition,
+                               std::vector<const spec*> members) -> rule& {
+    auto visible = [&](const spec* p) {
+        if (p->owner == this) return;
+        if (p->global) {
+            for (auto scope = parent_; scope; scope = scope->parent_)
+                if (scope == p->owner) return;
+        }
+        throw std::invalid_argument("argument is outside this command's scope");
+    };
+    if (condition) {
+        for (auto p : condition->refs) visible(p);
+    } else if (members.empty()) {
+        throw std::invalid_argument("empty argument group");
+    }
+    std::set<const spec*> unique;
+    for (auto p : members) {
+        visible(p);
+        if (!unique.insert(p).second) throw std::invalid_argument("duplicate group member");
+    }
+    auto item = std::make_unique<rule>();
+    item->relation = mode;
+    item->condition = std::move(condition);
+    item->members = std::move(members);
+    rules_.push_back(std::move(item));
+    return *rules_.back();
+}
+
+template<class C>
+bool basic_arguments<C>::checkRules(const arg_detail::snapshot<C>& state, result_type& result) const {
+    for (const auto& item : rules_) {
+        const auto& members = item->members;
+        // A standalone predicate must hold. A guarded group only applies when it holds.
+        if (parent_) {
+            auto available = [&](const spec* p) { return state.contains(p); };
+            if (!std::all_of(members.begin(), members.end(), available) ||
+                (item->condition && !std::all_of(item->condition->refs.begin(), item->condition->refs.end(), available)))
+                throw std::logic_error("parse through the parent command for inherited rules");
+        }
+        if (item->relation == relation::predicate) {
+            if (item->condition->test(state)) continue;
+        } else if (item->condition && !item->condition->test(state)) {
+            continue;
+        }
+
+        const auto n = static_cast<size_t>(std::count_if(members.begin(), members.end(),
+            [&](const spec* p) { return state.at(p).provided(); }));
+        auto code = argument_errc::missing_required;
+        std::string_view message;
+        switch (item->relation) {
+            case relation::predicate:
+                code = argument_errc::conflicting_options;
+                message = "unsatisfied argument rule";
+                break;
+            case relation::exactlyOne:
+                if (!n) { message = "expected exactly one of"; break; }
+                [[fallthrough]];
+            case relation::atMostOne:
+                if (n <= 1) continue;
+                code = argument_errc::conflicting_options;
+                message = "mutually exclusive arguments";
+                break;
+            case relation::atLeastOne:
+                if (n) continue;
+                message = "expected at least one of";
+                break;
+            case relation::allOrNone:
+                if (!n) continue;
+                [[fallthrough]];
+            case relation::all:
+                if (n == members.size()) continue;
+                message = "required together";
+                break;
+            case relation::none:
+                if (!n) continue;
+                code = argument_errc::conflicting_options;
+                message = "forbidden arguments";
+                break;
+        }
+
+        result.status = parse_status::error;
+        result.code = code;
+        string_type labels;
+        bool first = true;
+        auto describe = [&](const spec* p) {
+            if (!first) labels += ascii<C>(", ");
+            first = false;
+            labels += p->aliases.front();
+            const auto pos = state.at(p).index;
+            if (result.parameter.empty() || pos < result.index) {
+                result.parameter = p->aliases.front();
+                result.index = pos;
+            }
+        };
+        if (item->condition) {
+            for (auto p : item->condition->refs) describe(p);
+            if (!members.empty()) labels += ascii<C>(" -> ");
+            first = true;
+        }
+        for (auto p : members) describe(p);
+        result.message = item->text.empty() ? ascii<C>(message) + ascii<C>(": ") + labels : item->text;
+        return false;
+    }
+    return true;
+}
+
+template<class C>
 auto basic_arguments<C>::run(std::span<const string_type> argv, bool allowUnknown) -> result_type {
     using error = argument_errc;
     using occurrence = arg_detail::occurrence<C>;
@@ -301,7 +408,7 @@ auto basic_arguments<C>::run(std::span<const string_type> argv, bool allowUnknow
         scope = child;
     }
 
-    std::vector<std::function<void()>> writes;
+    arg_detail::snapshot<C> state;
     for (auto scope : active) {
         auto& table = lookup.at(scope);
         for (auto& p : scope->specs_) {
@@ -323,14 +430,23 @@ auto basic_arguments<C>::run(std::span<const string_type> argv, bool allowUnknow
                 return fail(error::conflicting_options, items.front().index, name, "conflicting options");
             if (!check(p->dependencies, true))
                 return fail(error::missing_required, items.front().index, name, "missing dependency");
-            auto write = p->prepare(items, result);
+            auto& staged = state[p.get()];
+            staged.index = items.empty() ? string_type::npos : items.front().index;
+            staged.value = p->prepare(items, result);
             if (!result) return result;
-            if (write) writes.push_back(std::move(write));
         }
     }
+    for (auto scope : active)
+        if (!scope->checkRules(state, result)) return result;
+
     std::sort(unclaimed.begin(), unclaimed.end());
     for (auto pos : unclaimed) result.remaining.push_back(argv[pos]);
-    for (auto& write : writes) write();
+    for (auto scope : active) {
+        for (auto& p : scope->specs_) {
+            auto& value = state.at(p.get()).value;
+            if (value.has_value()) p->commit(value);
+        }
+    }
     auto reset = [&](auto& self, basic_arguments& scope) -> void {
         scope.path_.clear();
         for (auto& p : scope.specs_) p->count = 0;

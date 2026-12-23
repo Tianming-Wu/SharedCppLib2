@@ -161,7 +161,121 @@ static void example() {
     assert(output == "output.jpg" && *input == "input.png" && *quality == 90 && *verbose);
 }
 
+static void inputRules() {
+    arguments args;
+    auto file = args.addParameter({"-f", "--file"});
+    auto stdio = args.addFlag("--stdio");
+    auto type = args.addParameter("--type");
+    file.conflictsWith(stdio).message("choose one input");
+    type.requiresParameter(file).message("--type requires --file");
+
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        strings argv{"app"};
+        if (mask & 4) argv.push_back("--type=png");
+        if (mask & 2) argv.push_back("--stdio");
+        if (mask & 1) argv.push_back("-fimage");
+        auto result = args.tryParse(argv);
+        const bool valid = mask == 0 || mask == 1 || mask == 2 || mask == 5;
+        assert(bool(result) == valid);
+        if (valid) {
+            assert(file.provided() == bool(mask & 1) && *stdio == bool(mask & 2));
+            assert(type.provided() == bool(mask & 4));
+        } else if ((mask & 3) == 3) {
+            assert(result.code == err::conflicting_options && result.message == "choose one input");
+        } else {
+            assert(result.code == err::missing_required && result.message == "--type requires --file");
+        }
+    }
+    assert(*file == "image" && *type == "png" && !*stdio);
+}
+
+static void groupRules() {
+    arguments args;
+    auto a = args.addFlag("-a");
+    auto b = args.addFlag("-b");
+    auto c = args.addFlag("-c");
+    auto d = args.addFlag("-d");
+    args.exactlyOne(a, b).message("pick a or b");
+    args.allOrNone(c, d);
+    assert(args.tryParse({"app"}).message == "pick a or b");
+    assert(args.tryParse({"app", "-ab"}).code == err::conflicting_options);
+    assert(args.tryParse({"app", "-ac"}).code == err::missing_required);
+    assert(args.tryParse({"app", "-aacd"}) && a.count() == 2);
+    b.requiresAll(c, d);
+    assert(!args.tryParse({"app", "-b"}));
+    assert(args.tryParse({"app", "-bcd"}));
+    auto e = args.addFlag("-e");
+    e.requiresAny(a, c);
+    arguments any;
+    auto target = any.addFlag("--target");
+    target.requiresAny(any.addFlag("-a"), any.addFlag("-b"));
+    auto missing = any.tryParse({"app", "--target"});
+    assert(missing.code == err::missing_required && missing.parameter == "--target" && missing.index == 1);
+    assert(missing.message.find("--target -> -a, -b") != std::string::npos);
+    assert(any.tryParse({"app", "--target", "-b"}));
+    args.atLeastOne(d, e);
+    assert(!args.tryParse({"app", "-a"}));
+    assert(args.tryParse({"app", "-ae"}));
+
+    arguments other;
+    bool invalid = false;
+    try { args.atMostOne(a, other.addFlag("-x")); }
+    catch (const std::invalid_argument&) { invalid = true; }
+    assert(invalid);
+    invalid = false;
+    try { args.atLeastOne(a, a); }
+    catch (const std::invalid_argument&) { invalid = true; }
+    assert(invalid);
+}
+
+static void conditionalRules() {
+    using namespace scl2::arg_rules;
+    arguments args;
+    std::string mode = "file";
+    auto m = args.addParameter("--mode", mode);
+    auto file = args.addParameter("--path");
+    auto host = args.addParameter("--host");
+    auto port = args.addParameter<int>("--port");
+    args.when(m.equals("file")).require(file).forbid(host, port);
+    args.when(m.equals("network")).require(host, port).forbid(file);
+    assert(args.tryParse({"app"})); // retained external values do not activate conditions
+    assert(args.tryParse({"app", "--mode=network", "--host=x", "--port=80"}));
+    assert(!args.tryParse({"app", "--mode=file", "--path=x", "--host=x"}));
+    assert(mode == "network" && *port == 80 && *host == "x" && !file.provided());
+    assert(args.tryParse({"app", "--mode=file", "--path=f"}));
+    m.defaultValue("network");
+    assert(!args.tryParse({"app"}));
+    assert(args.tryParse({"app", "--host=x", "--port=22"}) && !m.provided());
+
+    arguments nested;
+    auto encrypt = nested.addFlag("--encrypt").global();
+    auto& send = nested.addCommand("send");
+    auto password = send.addParameter("--password");
+    auto local = nested.addFlag("--local");
+    bool rejected = false;
+    try { send.atMostOne(local, password); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    assert(rejected);
+    auto key = send.addParameter("--key");
+    auto cert = send.addParameter("--cert");
+    send.require(implies(present(encrypt), present(password) || (present(key) && present(cert))))
+        .message("missing credentials");
+    assert(nested.tryParse({"app", "--encrypt"}));
+    assert(nested.tryParse({"app", "send", "--encrypt", "--password=p"}));
+    assert(nested.tryParse({"app", "send", "--encrypt", "--key=k"}).message == "missing credentials");
+    assert(nested.tryParse({"app", "--encrypt", "send", "--key=k", "--cert=c"}));
+    assert(nested.tryParse({"app", "send"}));
+    warguments wide;
+    auto first = wide.addFlag(L"--first");
+    auto second = wide.addFlag(L"--second");
+    wide.require(!present(first) || present(second)).message(L"缺少参数");
+    assert(wide.tryParse({L"app", L"--first"}).message == L"缺少参数");
+}
+
 int main(int argc, char** argv) {
+    inputRules();
+    groupRules();
+    conditionalRules();
     example();
     process(argc, argv);
     bindings();
