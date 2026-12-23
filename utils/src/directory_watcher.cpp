@@ -64,6 +64,7 @@ directory_watcher::~directory_watcher()
 
 bool directory_watcher::watch(const fs::path &path, bool recursive)
 {
+    requireOwner();
     const fs::path full = normalize(path);
     if (full.empty() || m_entries.contains(full)) return false;
 
@@ -88,7 +89,7 @@ bool directory_watcher::watch(const fs::path &path, bool recursive)
 
     auto* raw = e.get();
     std::weak_ptr<void> guard = e->alive;
-    e->registration = application::watch(event, [this, raw, guard] {
+    e->registration = event_loop::current()->watch(event, [this, raw, guard] {
         if (guard.expired()) return;   // the watch ended after this report was queued
         ready(*raw);
     });
@@ -104,6 +105,7 @@ bool directory_watcher::watch(const fs::path &path, bool recursive)
 
 bool directory_watcher::unwatch(const fs::path &path)
 {
+    requireOwner();
     auto it = m_entries.find(normalize(path));
     if (it == m_entries.end()) return false;
 

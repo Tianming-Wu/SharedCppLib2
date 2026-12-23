@@ -15,14 +15,21 @@ namespace scl2::event {
 /// Destroying a thread that is still joinable terminates the program, as
 /// std::thread does: call join() or detach() first.
 class thread : public object {
+    friend class object;
 public:
-    explicit thread(object* parent = nullptr) : object(parent) {}
+    explicit thread(object* parent = nullptr);
 
     /// Destroys the object; a still joinable thread terminates the program.
     ~thread() override;
 
     /// The body of the thread. Must return before the object is destroyed.
-    virtual void run() = 0;
+    virtual void run();
+
+    /// Target the managed thread. invoke() on this object targets its creator.
+    bool post(std::function<void()> task);
+    void quit(int code = 0);
+    /// Runs on the worker after run() returns, before deferred destruction.
+    bool onFinishing(std::function<void()> task);
 
     std::string_view friendlyName() const override { return "thread"; }
     std::string_view objectName() const override { return "thread"; }
@@ -56,11 +63,15 @@ public:
     }
     std::thread::id threadId() const { return m_tid.load(std::memory_order::acquire); }
 
+protected:
+    int exec();
+
 public:
-    /// Emitted from the thread, so its slots run on the application thread.
+    signal<> started;
     signal<> finished;
 
 private:
+    std::atomic<std::shared_ptr<detail::context>> m_context;
     std::atomic<std::thread::id> m_tid{};
     std::thread m_thread;
     std::atomic_bool m_running = false;
@@ -70,13 +81,6 @@ private:
     std::condition_variable m_stopped;
 
 };
-
-
-// template<typename... Args>
-// class tthread : public thread {
-// public:
-//     tthread(Args&&... args, object* parent = nullptr) : thread(parent)
-// };
 
 
 } // namespace scl2::event

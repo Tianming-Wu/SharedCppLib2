@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vector>
+#include "event_loop.hpp"
 #include <string>
 #include <filesystem>
 #include <thread>
@@ -17,15 +17,6 @@ namespace fs = std::filesystem;
 
 class object;
 class event;
-
-// What the platform waits on: a HANDLE on Windows, a descriptor elsewhere.
-#ifdef _WIN32
-using native_handle = void*;
-inline constexpr native_handle no_handle = nullptr;
-#else
-using native_handle = int;
-inline constexpr native_handle no_handle = -1;
-#endif
 
 class application {
     friend class object;
@@ -80,18 +71,9 @@ protected:
     void tick();
     void waitForWork();
 
-    static void registerDestroyLater(object* obj);
-    static void unregisterDestroyLater(object* obj);
-
-    static void registerRootObject(object* obj);
-    static void unregisterRootObject(object* obj);
-
 private:
     static std::atomic<application*> s_instance;
-    std::thread::id owner_tid;
-    std::atomic_bool exitFlag = false;
-    std::atomic_int exitCode = 0;
-    void* m_impl = nullptr;   // implementation pointer (pimpl idiom)
+    event_loop m_loop;
 };
 
 

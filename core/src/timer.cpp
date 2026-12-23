@@ -62,12 +62,14 @@ std::chrono::system_clock::time_point timer::nextBoundary(
 
 void timer::setAlignment(timer_alignment align)
 {
+    requireOwner();
     m_alignment = align;
     if (isActive()) start();   // re-align from now
 }
 
 void timer::start()
 {
+    requireOwner();
     m_armed.reset();
 
     if (m_alignment != timer_alignment::none)
@@ -80,12 +82,14 @@ void timer::start()
 
 void timer::start(duration_t interval)
 {
+    requireOwner();
     m_interval = interval;
     start();
 }
 
 void timer::stop()
 {
+    requireOwner();
     m_armed.reset();
 }
 
@@ -106,7 +110,8 @@ void timer::arm()
                    + std::chrono::duration_cast<std::chrono::steady_clock::duration>(wait);
     }
 
-    application::postAt(m_deadline, guard, [this, guard] { fire(guard); });
+    if (!event_loop::current()->postAt(m_deadline, [this, guard] { fire(guard); }, guard))
+        m_armed.reset();
 }
 
 void timer::fire(const std::weak_ptr<void>& guard)
@@ -149,13 +154,14 @@ void timer::fire(const std::weak_ptr<void>& guard)
     }
 
     timeout.inline_emit();
-
-    if (m_deleteWhenFired) destroyLater();
 }
 
 void timer::singleShot(duration_t interval, std::function<void()> fn)
 {
-    application::postAt(std::chrono::steady_clock::now() + interval, std::move(fn));
+    auto* loop = event_loop::current();
+    auto due = std::chrono::steady_clock::now() + interval;
+    if (loop) loop->postAt(due, std::move(fn));
+    else application::postAt(due, std::move(fn));
 }
 
 } // namespace scl2::event

@@ -55,9 +55,20 @@ private:
     bool (*m_equals)(const void*, const void*) = nullptr;
 };
 
+// Copy into foreign callbacks while the receiver is alive. No dereference
+// of the receiver is needed to enqueue, including after destruction.
+class weak_invoker {
+    friend class object;
+    std::weak_ptr<detail::target> m_target;
+public:
+    bool post(std::function<void()> task) const;
+    bool isCurrentThread() const;
+};
+
 // One signal-to-slot link. Strongly owned by the signal; the receiver keeps a
 // weak reference so it can unlink itself when it is destroyed.
 struct connection {
+    weak_invoker destination;
     object* receiver = nullptr;      // nullptr for free-function connections
     slot_id slot;                    // slot identity, only used to match on disconnect
     std::shared_ptr<void> callable;  // type-erased std::function<void(Args...)>
@@ -89,29 +100,30 @@ public:
     signal(const signal&) {}
     signal& operator=(const signal&) noexcept { return *this; }
 
-    // Deferred emission: slots are NOT called here. Every connection is queued
-    // on the application and run on the event-loop thread in a later tick().
-    // Safe to call from any thread.
+    // Always queue. Context-free callbacks retain application routing.
     void emit(Args... args) {
-        arg_tuple tuple(std::forward<Args>(args)...);
-
-        for (const auto& conn : snapshot()) {
-            auto callable = std::static_pointer_cast<std::function<void(Args...)>>(conn->callable);
-            application::post([callable, tuple]() mutable { std::apply(*callable, tuple); });
-        }
+        deliver(false, std::forward<Args>(args)...);
     }
 
-    // Direct emission: slots are called immediately on the calling thread.
-    // Not synchronised with connect/disconnect; use it only where you know the
-    // calling context is safe (typically while already on the event-loop thread).
+    // Synchronous for local slots. Foreign receivers are always queued.
     void inline_emit(Args... args) {
-        for (const auto& conn : snapshot()) {
-            auto callable = std::static_pointer_cast<std::function<void(Args...)>>(conn->callable);
-            (*callable)(std::forward<Args>(args)...);
-        }
+        deliver(true, std::forward<Args>(args)...);
     }
 
 private:
+    void deliver(bool direct, Args... args) {
+        for (const auto& conn : snapshot()) {
+            auto fn = std::static_pointer_cast<std::function<void(Args...)>>(conn->callable);
+            if (direct && (!conn->receiver || conn->destination.isCurrentThread())) {
+                (*fn)(args...);
+                continue;
+            }
+            auto task = [fn, values = arg_tuple(args...)]() mutable { std::apply(*fn, values); };
+            if (conn->receiver) conn->destination.post(std::move(task));
+            else application::post(std::move(task));
+        }
+    }
+
     using slot_t = std::shared_ptr<void>;
 
     struct wiring {
@@ -129,9 +141,10 @@ protected:
 
     // Registers a connection and hands it back, so the receiver side can keep a
     // weak reference and unlink itself when it is destroyed.
-    std::shared_ptr<connection> ec_connect(object* receiver, slot_id slot, slot_t callable) {
+    std::shared_ptr<connection> ec_connect(object* receiver, slot_id slot, slot_t callable, weak_invoker dest = {}) {
         auto conn = std::make_shared<connection>();
         conn->receiver = receiver;
+        conn->destination = dest;
         conn->slot = std::move(slot);
         conn->callable = std::move(callable);
 
@@ -176,6 +189,27 @@ class object {
 public:
     explicit object(object* parent = nullptr);
     virtual ~object();
+    object(const object&) = delete;
+    object& operator=(const object&) = delete;
+
+    bool belongsTo(const thread& target) const;
+    bool moveToThread(thread* target);
+    bool moveToThread(event_loop& target);
+    bool isCurrentThread() const;
+    weak_invoker weakInvoker() const;
+    bool invoke(std::function<void()> task) const {
+        return weakInvoker().post(std::move(task));
+    }
+
+    template<class T, class... Params, class... Args>
+    bool invoke(void (T::*method)(Params...), Args&&... args) {
+        auto* self = dynamic_cast<T*>(this);
+        if (!self) return false;
+        return invoke([self, method,
+                       values = std::make_tuple(std::forward<Args>(args)...)]() mutable {
+            std::apply([&](auto&... a) { std::invoke(method, self, a...); }, values);
+        });
+    }
 
     object* parent() const { return m_parent; }
     void setParent(object* new_parent);
@@ -188,7 +222,7 @@ public:
     
     void onDispatch(event* e);
 
-    void installEventFilter(object* filter) { m_eventFilters.push_back(filter); }
+    void installEventFilter(object* filter);
 
     // use installEventFilter to install this object as a filter to another object.
     // return true to filter, false to let it pass through.
@@ -197,7 +231,7 @@ public:
 
     void addChild(object* child) { child->setParent(this); }
 
-    // destroy in the next tick. Duplicate safe.
+    // Deferred until the end of an owner tick. Duplicate safe.
     void destroyLater();
 
 
@@ -214,33 +248,25 @@ public:
     {
         signal<Args...>* ec_signal = &(sender->*mb_signal);
 
-        // Tie the connection to the receiver's lifetime: the guard expires when
-        // the receiver is destroyed, so a queued slot can safely skip it.
-        auto guard = std::weak_ptr<void>(receiver->m_lifeToken);
-
         auto callable = std::make_shared<std::function<void(Args...)>>(
-            [receiver, slot, guard](Args... args) {
-                if (guard.expired()) return; // receiver already destroyed
+            [receiver, slot](Args... args) {
+                auto values = std::forward_as_tuple(args...);
+                [&]<size_t... Is>(std::index_sequence<Is...>) {
+                    std::invoke(slot, receiver, std::get<Is>(values)...);
+                }(std::make_index_sequence<sizeof...(SlotArgs)>{});
+            });
+        receiver->linkConnection(ec_signal->ec_connect(
+            receiver, slot_id::of(slot), callable, receiver->weakInvoker()));
+    }
 
-                if constexpr (sizeof...(SlotArgs) == 0) {
-                    // slot does not contain parameter, call slot directly.
-                    (reinterpret_cast<Receiver*>(receiver)->*slot)();
-                } else {
-                    // pack the arguments as tuple
-                    auto args_tuple = std::make_tuple(std::forward<Args>(args)...);
-
-                    // use index sequence to extract the first N parameters
-                    [&]<size_t... Is>(std::index_sequence<Is...>) {
-                        (reinterpret_cast<Receiver*>(receiver)->*slot)(
-                            std::get<Is>(args_tuple)...
-                        );
-                    }(std::make_index_sequence<sizeof...(SlotArgs)>{});
-                }
-            }
-        );
-
-        auto conn = ec_signal->ec_connect(receiver, slot_id::of(slot), callable);
-        receiver->linkConnection(conn);
+    template<typename Sender, typename... Args, typename Callable>
+        requires std::is_invocable_v<Callable, Args...>
+    static void connect(std::type_identity_t<Sender>* sender, signal<Args...> Sender::* member,
+                        object* receiver, Callable&& callable)
+    {
+        auto fn = std::make_shared<std::function<void(Args...)>>(std::forward<Callable>(callable));
+        receiver->linkConnection((sender->*member).ec_connect(
+            receiver, {}, fn, receiver->weakInvoker()));
     }
 
     // connect to a free function, lambda or std::function object.
@@ -282,16 +308,16 @@ private:
     object* m_parent = nullptr;
     std::vector<object*> m_children;
 
-    std::vector<object*> m_eventFilters;
+    std::vector<std::weak_ptr<detail::target>> m_eventFilters;
+    std::shared_ptr<detail::target> m_target;
+    bool moveTo(const std::shared_ptr<detail::context>& destination);
+    std::mutex m_linkMutex;
 
-    // Set while this object sits in the application's deferred-deletion queue,
-    // so destroyLater() is idempotent and ~object can unqueue itself.
-    bool m_destroyPending = false;
+protected:
+    virtual bool canMove() const { return true; }
+    void requireOwner() const;
 
-    // Shared with signal connections (as a weak_ptr) so a queued slot can tell
-    // whether its receiver is still alive before it runs.
-    std::shared_ptr<void> m_lifeToken = std::make_shared<char>();
-
+private:
     // Weak references to the connections that use this object as their receiver.
     // The signal owns them strongly, so when the signal dies these expire and
     // are pruned lazily; when this object dies, ~object uses them to unlink
@@ -299,6 +325,7 @@ private:
     std::vector<std::weak_ptr<connection>> m_links;
 
     void linkConnection(const std::shared_ptr<connection>& conn) {
+        std::lock_guard lock(m_linkMutex);
         std::erase_if(m_links, [](const std::weak_ptr<connection>& w) { return w.expired(); });
         m_links.push_back(conn);
     }

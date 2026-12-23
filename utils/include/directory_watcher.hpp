@@ -2,7 +2,7 @@
     Watches directories and reports what changes in them.
 
     The operating system reports, the loop delivers: `changed` is emitted on the
-    application thread, once per reported change. Nothing is polled.
+    owning thread, once per reported change. Nothing is polled.
 
     Windows only for now. On other platforms this header defines nothing and says
     so through SCL2_DIRECTORY_WATCHER_SUPPORTED, so portable code can ask first.
@@ -48,7 +48,7 @@ struct change {
 
 /// A watcher over one or more directories.
 ///
-/// Watch and unwatch from the application thread - before run(), or from a slot.
+/// Watch and unwatch from the owning thread - before run(), or from a slot.
 /// A batch that fits in the notification buffer is reported completely; when more
 /// changes arrive than fit, that batch is dropped and watching continues.
 class directory_watcher : public object {
@@ -69,10 +69,11 @@ public:
     bool isWatching(const fs::path& path) const;
 
 public:
-    /// Emitted once per change, on the application thread.
+    /// Emitted once per change, on the owning thread.
     signal<change> changed;
 
 private:
+    bool canMove() const override { return m_entries.empty(); }
     struct entry;
 
     bool arm(entry& e);

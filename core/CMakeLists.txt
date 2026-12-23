@@ -1,6 +1,7 @@
 # The loop: application, object, signal, timer, thread.
 add_library(core STATIC
     src/app.cpp
+    src/event_loop.cpp
     src/base.cpp
     src/timer.cpp
     src/thread.cpp

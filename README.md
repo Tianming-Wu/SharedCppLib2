@@ -8,3 +8,82 @@ An application object, and base classes for event handling. Also wrapping for sc
 ## Platform Support
 
 SharedCppLib2 is cross-platform. This project however is in early access and is made on Windows 11. Linux support is planned but not yet implemented.
+
+## Threads and delivery
+
+Create an `application` on the main thread before constructing objects. A
+plain `scl2::event::thread` runs a loop by default. A custom `run()` can do
+one-shot work or call `exec()` between setup and teardown. In a foreign
+`std::thread`, construct an `event_loop` before local objects and call
+`loop.exec()`. Only one loop may be bound to a thread. Nested loops are
+unsupported.
+
+```cpp
+namespace se = scl2::event;
+se::application app;
+se::thread worker;
+auto* session = new MediaSessionWorker;  // no parent
+if (!session->moveToThread(&worker)) {
+    delete session;
+    return 1;
+}
+worker.onFinishing([session] {
+    session->shutdown();
+    session->destroyLater();
+});
+session->invoke(&MediaSessionWorker::init);
+worker.start();
+
+// Connect UI events and run the main loop.
+int result = app.run();
+worker.quit();
+worker.join();
+return result;
+```
+
+- `application::post` always targets the main thread. `worker.post` targets
+  the managed thread. The controller object itself still belongs to its
+  creator, so `worker.invoke` usually runs on the main thread.
+- `object::invoke` and `signal::emit` queue work on the receiver's loop.
+  Use `object::connect(sender, &Sender::changed, receiver, lambda)` to
+  give a lambda a destination and lifetime. Without a receiver, queued
+  signals go to the application. `inline_emit` calls local and context-free
+  slots directly and queues foreign slots. Queued arguments are copied by
+  value. Pointers and views still borrow their underlying data.
+- Only the owner may mutate or destroy an object. Keep both endpoints alive
+  during connect/disconnect. A direct C++ member call always runs on the
+  caller thread. Use `isCurrentThread()` or `belongsTo(worker)` to check.
+- Move a root from its owner to a thread (even before the first start) or
+  a live loop. Children and pending object deliveries follow in FIFO order.
+  Stop active timers and directory watches first. Cross-thread parenting,
+  moving a child alone and moving a pending deletion are rejected. After
+  success, stop accessing the tree on the old thread. Moves inside a queued
+  callback defer delivery until that callback returns. Never block that
+  callback waiting for the moved object or joining the destination.
+- `quit()` closes admission and wakes the default loop. It drains accepted
+  ordinary tasks, skips future deadlines and runs `onFinishing` callbacks
+  before the final deferred deletes. Explicitly arrange cleanup of roots.
+  A custom run without exec does not dispatch queued work. `requestStop()`
+  is a cooperative flag. Join before destruction. A restart creates a fresh
+  context, so old handles and objects do not attach to the next run.
+- A successful post means accepted, not guaranteed delivery. Destruction
+  cancels outstanding object callbacks. Handle exceptions inside callbacks.
+
+### External callbacks
+
+Take the handle once while the object is alive. The external callback can
+copy a raw pointer into a task, but only the delivered task may use it.
+
+```cpp
+auto dest = session->weakInvoker();
+auto callback = [dest, session] {
+    dest.post([session] { session->refresh(); });
+};
+```
+
+The handle keeps no object alive. Delivery checks the token on the owner
+thread, serialized with destruction. Calling `session->invoke(...)` from
+a late callback would already dereference a potentially dead object.
+Revoke external subscriptions during shutdown as well.
+
+Build with `-DSCL2EVENT_BUILD_TESTS=ON` and run `ctest --test-dir build -C Debug`.
