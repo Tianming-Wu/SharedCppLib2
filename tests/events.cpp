@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <future>
+#include <optional>
 #include <vector>
 
 #ifdef _WIN32
@@ -251,8 +252,155 @@ void nativeWait()
 }
 #endif
 
+struct message : event { int value = 17; };
+static_assert(!std::is_base_of_v<object, event>);
+static_assert(std::has_virtual_destructor_v<event>);
+
+struct observer : object {
+    using object::object;
+    std::function<void()> action;
+    std::function<bool()> filter;
+    void onEvent(event* e) override {
+        CHECK(dynamic_cast<message*>(e) && static_cast<message*>(e)->value == 17);
+        auto fn = action; // the callback can delete this observer
+        if (fn) fn();
+    }
+    bool eventFilter(event*) override {
+        auto fn = filter;
+        return fn && fn();
+    }
+};
+
+void broadcastMutation()
+{
+    message payload; // construction requires no loop
+    application app;
+    observer first, second;
+    std::vector<int> log;
+    auto* moved = new observer(&first);
+    auto* removed = new observer(&first);
+    auto* deferred = new observer(&first);
+    auto* detached = new observer(&first);
+    auto* erasedRoot = new observer;
+    auto* alreadyVisited = new observer(&first);
+    moved->action = [&] { log.push_back(3); };
+    removed->action = deferred->action = erasedRoot->action = [] { CHECK(false); };
+    detached->action = [&] { log.push_back(4); };
+    alreadyVisited->action = [&] {
+        log.push_back(5);
+        alreadyVisited->setParent(&second);
+    };
+    second.action = [&] { log.push_back(2); };
+    first.action = [&] {
+        log.push_back(1);
+        delete removed;
+        delete erasedRoot;
+        deferred->destroyLater();
+        moved->setParent(&second);
+        detached->setParent(nullptr);
+        detached->setParent(&first);
+        (new observer(&second))->action = [&] { log.push_back(6); };
+    };
+    application::dispatchEvent(&payload);
+    CHECK((log == std::vector{1, 5, 2}));
+    first.action = [&] { log.push_back(1); };
+    log.clear();
+    application::dispatchEvent(&payload);
+    CHECK((log == std::vector{1, 4, 2, 3, 6, 5}));
+    log.clear();
+    second.onDispatch(&payload);
+    CHECK((log == std::vector{2, 3, 6, 5}));
+}
+
+void filterAndReentry()
+{
+    event_loop loop;
+    message payload;
+    observer root, filter;
+    auto* branch = new observer(&root);
+    auto* leaf = new observer(branch);
+    auto* sibling = new observer(&root);
+    branch->installEventFilter(&filter);
+    std::vector<int> log;
+    root.action = [&] { log.push_back(1); };
+    branch->action = [&] { log.push_back(2); };
+    leaf->action = [&] { log.push_back(3); };
+    sibling->action = [&] { log.push_back(4); };
+    filter.filter = [&] { log.push_back(0); return true; };
+    root.onDispatch(&payload);
+    CHECK((log == std::vector{1, 0, 4}));
+    log.clear();
+    filter.filter = [&] { log.push_back(0); delete branch; return false; };
+    root.onDispatch(&payload);
+    CHECK((log == std::vector{1, 0, 4}));
+
+    log.clear();
+    auto* victim = new observer(&root);
+    victim->action = [&] { log.push_back(5); delete victim; };
+    (new observer(victim))->action = [] { CHECK(false); };
+    root.action = [&] {
+        log.push_back(1);
+        sibling->onDispatch(&payload);
+    };
+    root.onDispatch(&payload);
+    CHECK((log == std::vector{1, 4, 4, 5}));
+}
+
+void changedAncestorAndReusedAddress()
+{
+    event_loop loop;
+    message payload;
+    observer root, other;
+    auto* branch = new observer(&root);
+    auto* child = new observer(branch);
+    auto* grandchild = new observer(child);
+    std::optional<observer> slot(std::in_place, &root);
+    int calls = 0;
+    child->action = [&] {
+        branch->setParent(&other);
+        slot.emplace(&root).action = [&] { ++calls; };
+    };
+    grandchild->action = [&] { ++calls; };
+    loop.dispatchEvent(&payload);
+    CHECK(calls == 0);
+    child->action = {};
+    loop.dispatchEvent(&payload);
+    CHECK(calls == 2);
+}
+
+void broadcastMigration()
+{
+    event_loop loop;
+    message payload;
+    thread worker;
+    auto* root = new observer;
+    auto* child = new observer(root);
+    worker.start();
+    bool delivered = false;
+    root->action = [&] {
+        CHECK(root->moveToThread(&worker));
+        CHECK(root->invoke([&] {
+            CHECK(worker.isCurrentThread());
+            child->onDispatch(&payload);
+            root->destroyLater();
+            worker.quit();
+        }));
+    };
+    child->action = [&] {
+        CHECK(worker.isCurrentThread());
+        delivered = true;
+    };
+    loop.dispatchEvent(&payload);
+    worker.join();
+    CHECK(delivered);
+}
+
 int main()
 {
+    broadcastMutation();
+    filterAndReentry();
+    changedAncestorAndReusedAddress();
+    broadcastMigration();
     lifetime();
     workerLoop();
     migration();

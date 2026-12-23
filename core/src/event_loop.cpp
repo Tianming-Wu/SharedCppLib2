@@ -105,9 +105,7 @@ void event_loop::dispatchEvent(event* e)
         for (auto& root : m_context->roots)
             if (!root->transit) roots.push_back(root);
     }
-    for (auto& root : roots)
-        if (root->owner.load().lock() == m_context && root->alive && !root->instance->parent())
-            root->instance->onDispatch(e);
+    object::broadcast(e, roots);
 }
 
 namespace {
@@ -178,6 +176,8 @@ bool detail::context::post(std::function<void()> task)
 
 void detail::context::dispatch(std::function<void()>& fn)
 {
+    // A nested synchronous broadcast shares the outer callback's handoff barrier.
+    if (inCallback) return fn();
     inCallback = true;
     struct finish {
         context& ctx;

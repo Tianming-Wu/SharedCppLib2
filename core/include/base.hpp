@@ -220,6 +220,7 @@ public:
     // Event handling, override this to handle events.
     virtual void onEvent([[maybe_unused]] event* e) {}
     
+    // Synchronous broadcast to this subtree. The caller owns the event.
     void onDispatch(event* e);
 
     void installEventFilter(object* filter);
@@ -305,6 +306,9 @@ public:
 
 
 private:
+    friend class event_loop;
+    static void broadcast(event* e, const std::vector<std::shared_ptr<detail::target>>& roots);
+
     object* m_parent = nullptr;
     std::vector<object*> m_children;
 
@@ -331,17 +335,12 @@ private:
     }
 };
 
-class event : public object {
+// A borrowed payload during dispatch. No parent, thread affinity or loop registration.
+class event {
 public:
-    explicit event(object* parent = nullptr) : object(parent) {}
-
-
-    virtual std::string_view friendlyName() const override { return "event"; }
-    virtual std::string_view objectName() const override { return "event"; }
-
-
-
+    virtual ~event() = default;
+    virtual std::string_view friendlyName() const { return "event"; }
+    virtual std::string_view objectName() const { return "event"; }
 };
-
 
 } // namespace scl2::event

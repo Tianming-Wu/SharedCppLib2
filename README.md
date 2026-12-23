@@ -69,6 +69,20 @@ return result;
 - A successful post means accepted, not guaranteed delivery. Destruction
   cancels outstanding object callbacks. Handle exceptions inside callbacks.
 
+### Synchronous events
+
+An `event` is a polymorphic payload independent of `object`. It has no parent
+and can be constructed before a loop exists. Keep it alive until dispatch
+returns. Use `application::dispatchEvent(&e)` to visit all roots on the
+current loop, or `root.onDispatch(&e)` to restrict delivery to one subtree.
+
+Dispatch snapshots the forest and filter lists before invoking user code.
+It visits parents before children in insertion order. A filter returning
+`true` skips the target and its subtree. Otherwise `onEvent(&e)` runs once.
+New nodes wait for the next broadcast. Deletion, deferred deletion, a change
+of parent or a move to another loop skips the remaining deliveries in that
+subtree. A nested broadcast takes its own snapshot.
+
 ### External callbacks
 
 Take the handle once while the object is alive. The external callback can

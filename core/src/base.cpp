@@ -132,6 +132,7 @@ bool object::moveTo(const std::shared_ptr<detail::context>& destination)
             ++destination->incoming;
         }
         auto& output = parked ? *parked : destination->tasks;
+        ++source->treeRevision;
         destination->roots.push_back(m_target);
         std::erase(source->roots, m_target);
 
@@ -169,6 +170,8 @@ void object::setParent(object* parent)
     if (m_parent) std::erase(m_parent->m_children, this);
     else std::erase(ctx->roots, m_target);
     m_parent = parent;
+    ++m_target->linkRevision;
+    ++ctx->treeRevision;
 }
 
 void object::installEventFilter(object* filter)
@@ -181,23 +184,75 @@ void object::installEventFilter(object* filter)
 void object::onDispatch(event* e)
 {
     requireOwner();
-    auto self = weakInvoker();
-    auto filters = m_eventFilters;
-    for (auto& weak : filters) {
-        weak_invoker handle;
-        handle.m_target = weak;
-        if (handle.isCurrentThread() && weak.lock()->instance->eventFilter(e)) return;
-        if (!self.isCurrentThread()) return;
-    }
-    std::vector<weak_invoker> children;
-    for (auto* child : m_children) children.push_back(child->weakInvoker());
-    for (auto& handle : children) {
-        if (!self.isCurrentThread()) return;
-        if (handle.isCurrentThread()) {
-            auto* child = handle.m_target.lock()->instance;
-            if (child->parent() == this) child->onDispatch(e);
+    broadcast(e, {m_target});
+}
+
+void object::broadcast(event* e, const std::vector<std::shared_ptr<detail::target>>& roots)
+{
+    if (!e || roots.empty()) return;
+    auto ctx = event_loop::current()->m_context;
+
+    // Snapshot the entire forest before any callback. Tokens identify the original
+    // objects even if a handler deletes a node and reuses its address.
+    constexpr size_t none = static_cast<size_t>(-1);
+    struct entry {
+        std::shared_ptr<detail::target> state;
+        size_t parent;
+        size_t linkRevision;
+        std::vector<std::weak_ptr<detail::target>> filters;
+        bool blocked = false;
+    };
+    std::vector<entry> nodes;
+    std::vector<std::pair<object*, size_t>> pending;
+    for (auto& root : roots) {
+        pending.emplace_back(root->instance, none);
+        while (!pending.empty()) {
+            auto [node, parent] = pending.back();
+            pending.pop_back();
+            auto& state = node->m_target;
+            if (state->deleting || !state->alive) continue;
+            auto index = nodes.size();
+            nodes.push_back({state, parent, state->linkRevision, node->m_eventFilters});
+            for (auto it = node->m_children.rbegin(); it != node->m_children.rend(); ++it)
+                pending.emplace_back(*it, index);
         }
     }
+
+    const auto revision = ctx->treeRevision;
+    auto eligible = [&](size_t index) {
+        do {
+            const auto& node = nodes[index];
+            const auto& state = node.state;
+            if (node.blocked || !state->alive || state->owner.load().lock() != ctx ||
+                state->deleting || state->linkRevision != node.linkRevision) return false;
+            if (revision == ctx->treeRevision) break;
+            index = node.parent;
+        } while (index != none);
+        return true;
+    };
+
+    std::function<void()> deliver = [&] {
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            auto& node = nodes[i];
+            if ((node.parent != none && nodes[node.parent].blocked) || !eligible(i)) {
+                node.blocked = true;
+                continue;
+            }
+            for (const auto& weak : node.filters) {
+                weak_invoker filter;
+                filter.m_target = weak;
+                if (!filter.isCurrentThread()) continue;
+                auto state = weak.lock();
+                if (state->deleting) continue;
+                if (state->instance->eventFilter(e) || !eligible(i)) {
+                    node.blocked = true;
+                    break;
+                }
+            }
+            if (!node.blocked) node.state->instance->onEvent(e);
+        }
+    };
+    ctx->dispatch(deliver);
 }
 
 void object::destroyLater()
@@ -210,6 +265,7 @@ void object::destroyLater()
     auto ctx = m_target->owner.load().lock();
     ctx->deferred.push_back(m_target);
     m_target->deleting = true;
+    ++ctx->treeRevision;
     ctx->wake();
 }
 

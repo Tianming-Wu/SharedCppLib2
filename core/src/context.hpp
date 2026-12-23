@@ -16,6 +16,8 @@ struct context : std::enable_shared_from_this<context> {
     std::vector<std::function<void()>> finalizers;
     bool stopping = false;
     size_t incoming = 0;
+    // Owner-only. An unchanged tree needs no ancestry checks during broadcast.
+    size_t treeRevision = 0;
     bool inCallback = false;
     std::vector<std::function<void()>> handoffs;
     void dispatch(std::function<void()>& fn);
@@ -78,6 +80,7 @@ struct target {
     object* instance;
     // Protected by the destination queue mutex during an in-callback move.
     std::list<context::delivery>* transit = nullptr;
+    size_t linkRevision = 0; // changes even when detached and reattached to the same parent
     bool deleting = false; // owner thread only
 };
 
