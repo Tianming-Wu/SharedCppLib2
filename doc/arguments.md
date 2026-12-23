@@ -1,486 +1,128 @@
-# arguments - Type-Safe Command-Line Argument Parser
+# arguments — declarative command-line parsing
 
-+ Name: arguments  
-+ Namespace: `std`  
-+ Document Version: `1.0.0`
+[中文](zh_CN/arguments.md)
 
-## CMake Info
+Declare options, flags and positional arguments before calling `parse`. Requires C++23.
 
-| Item | Value |
-|---------|---------|
-| Namespace | `SharedCppLib2` |
-| Library | `arguments` (independent library) |
-
-To include:
 ```cmake
 find_package(SharedCppLib2 REQUIRED)
-target_link_libraries(target SharedCppLib2::arguments)
+target_link_libraries(converter PRIVATE SharedCppLib2::arguments)
 ```
 
-> [!NOTE]
-> The `arguments` library has public linkage to `basic`, so you don't need to link `basic` separately.
-
-## Description
-
-**arguments** is a modern C++ command-line argument parser inspired by Python's `argparse`. It provides type-safe, template-based parameter parsing with automatic type conversion and validation.
-
-Built on top of [`stringlist`](stringlist.md), it supports multiple parsing styles (GNU, POSIX, Windows) and offers flexible policy controls for robust argument handling.
-
-## Quick Start
-
-### Basic Example
 ```cpp
-#include <SharedCppLib2/arguments.hpp>
+#include <arguments.hpp>
+#include <iostream>
 
 int main(int argc, char** argv) {
-    scl2::arguments args(argc, argv);
-    
-    // Parse string parameter
-    std::string name;
-    args.addParameter("--name", name, "default");
-    
-    // Parse integer with base support
-    int count;
-    args.addParameter("--count", count, 10);
-    
-    // Parse boolean flag
-    bool verbose;
-    args.addFlag("--verbose", verbose);
-    
-    std::cout << "Name: " << name << ", Count: " << count << std::endl;
-    return 0;
+    scl2::arguments args("Image converter");
+    std::string output;
+    auto input = args.addPositional("input");
+    args.addParameter({"-o", "--output"}, output).required().metavar("FILE");
+    auto quality = args.addParameter<int>({"-q", "--quality"}).defaultValue(90).range(1, 100);
+    auto verbose = args.addFlag({"-v", "--verbose"});
+
+    if (auto result = args.parse(argc, argv); !result)
+        return result.exitCode();
+
+    if (*verbose)
+        std::cout << *input << " -> " << output << " (" << *quality << ")\n";
 }
 ```
 
-**Usage:**
-```bash
-./program --name Alice --count 42 --verbose
-# Name: Alice, Count: 42
+```console
+$ converter input.png -o output.jpg -v
+input.png -> output.jpg (90)
 ```
 
-## Core Features
+## Migrating from the old API
 
-### 🎯 Type Safety
-Template-based design with automatic type deduction and conversion.
+Construct the parser with an optional description. Move `argc, argv` to the final
+`parse` call. Replace the third default argument with `.defaultValue(...)` and
+check `.provided()` after parsing. Replace `addEnum` with `.choices(...)` and
+primary/secondary commands with nested `addCommand` calls. Rebuild consumers.
+The old query API and parse policies have been removed.
 
-### 🔧 Multiple Argument Styles
-- **GNU Style**: `--option value` (default)
-- **POSIX Style**: `-o value`
-- **Windows Style**: `/option:value`
+## Values and ownership
 
-### 📦 Rich Type Support
-Supports strings, integers, floats, booleans, enums, and custom types.
+`addParameter<int>("port")` owns its value. With an external `int port`,
+`addParameter("port", port)` binds to that variable. Both return a copyable
+`scl2::argument_handle<int>`. The parser owns the declaration. Keep it and
+external targets alive while using handles. Adding declarations preserves handles.
 
-### 🛡️ Policy Controls
-Configurable validation and error handling strategies.
+- `value()`, `*` and `->` access the target directly, with const overloads.
+  `provided()` and `count()` report explicit occurrences in the last successful parse.
+- Missing external values keep their current contents. Initialize them before reading.
+  Missing owned values are value-initialized. Flags reset to false, counters to zero
+  and optional values to nullopt. Explicit defaults override these rules on each parse.
+  A flag with a true default switches to false when supplied.
+- Only the selected command chain writes values. Inactive handles have zero occurrences.
+  Help, version and input errors preserve previous values, counts and command path.
+  Conversion and validation finish before assignment. User callbacks with side effects
+  or throwing assignment operators cannot be rolled back.
 
-### ℹ️ Program Name Handling
-Automatically extracts and skips `argv[0]` (program name) during parsing.
-
-## Supported Types
-
-### String Parameters
-```cpp
-std::string output;
-args.addParameter("--output", output, "default.txt");
-```
-
-### Integer Parameters
-```cpp
-int port;
-args.addParameter("--port", port, 8080);
-
-// Support different bases (binary, octal, hex, etc.)
-int flags;
-args.addParameter("--flags", flags, 0, 16);  // Parse as hexadecimal
-```
-
-### Floating-Point Parameters
-```cpp
-double threshold;
-args.addParameter("--threshold", threshold, 0.5);
-
-float ratio;
-args.addParameter("--ratio", ratio, 1.0f);
-```
-
-### Boolean Parameters
-```cpp
-// Boolean with value
-bool debug;
-args.addParameter("--debug", debug, false);
-
-// Boolean flag (presence = true)
-bool quiet;
-args.addFlag("--quiet", quiet);
-```
-
-### Enum Parameters
-```cpp
-enum class LogLevel { Debug = 0, Info = 1, Warning = 2, Error = 3 };
-
-int level;
-std::map<std::string, int> log_levels = {
-    {"debug", 0}, {"info", 1}, {"warning", 2}, {"error", 3}
-};
-args.addEnum("--log-level", level, log_levels, 1);
-```
-
-### Custom Deserializable Types
-Any class with a `deserialize(string)` or `deserialise(string)` method:
+## Grammar
 
 ```cpp
-class Config {
-public:
-    void deserialize(const std::string& s) {
-        // Parse configuration from string
-        // e.g., "key1=value1;key2=value2"
-    }
-};
+scl2::arguments args;
+args.requireCommand();
+auto verbosity = args.addCount("-v").global();
+auto& build = args.addCommand({"build", "b"});
+auto includes = build.addParameter<std::vector<std::string>>("-I").append();
+auto files = build.addPositional<std::vector<std::string>>("files")
+                  .nargs(scl2::nargs::oneOrMore);
 
-Config config;
-args.addParameter("--config", config);
+auto result = args.tryParse({"tool", "b", "-vv", "-Iinc", "-I", "sdk", "--", "-main.cpp"});
+// args.command() == "build", *verbosity == 2, includes.count() == 2
+// *includes == {"inc", "sdk"}, files->front() == "-main.cpp"
 ```
 
-## Argument Styles
+- Bare option names expand to `--name`. Register short aliases explicitly.
+  `--key=value`, `--key value`, `-kvalue` and clustered flags work. The first
+  value-taking short option consumes the rest of its cluster. Set
+  `args.setStyle(scl2::argument_style::windows)` before registration to also
+  allow explicit slash names such as `/out:file`.
+- Flags never consume the next word. Signed numeric values can follow a space.
+  For option-like strings use `--key=--text`. An empty string is a value.
+  `--` ends option and command recognition. `addRemainder("tail")` captures
+  the first remaining positional and all subsequent tokens verbatim.
+- Scalar positionals are mandatory unless optional. Use `.required()` for options.
+  `std::array<T,N>` consumes N values. A vector or matching SCL2 string list
+  takes one value per option or one or more as a positional. Set `.nargs(n)` or
+  `.nargs(scl2::nargs::optional)`, `zeroOrMore`, `oneOrMore` explicitly.
+  Variable-length options greedily consume ordinary words. Use `--` before trailing positionals.
+- Repetition replaces earlier values. Use `.append()` for lists or
+  `.rejectDuplicates()` to reject repetition. `addCount` counts occurrences.
+  `.conflictsWith("--other")` and `.requiresParameter("--other")` check explicit presence.
+- Commands nest. Parent options must precede a command unless declared `.global()`.
+  `commandPath()` returns canonical names. Use `requireCommand()` on each mandatory level.
 
-### GNU Style (Default)
-```bash
-# Space-separated (recommended)
---option value
---flag
+## Conversion and validation
 
-# Equals syntax (optional with AllowEqualSign policy)
---option=value
-```
+Use matching standard or SCL2 strings, filesystem paths, integers, floating-point
+numbers or booleans (`true/false`, `yes/no`, `on/off`, `1/0`). For custom types use
+`.converter(fn)` on a scalar or list element, specialize `scl2::argument_converter<T>::parse`,
+or implement `deserialize` or `deserialise`. Report conversion failure by throwing
+a standard exception. Targets should be default-constructible, copyable and assignable.
 
-### POSIX Style
-```bash
-# Short options
--o value
--f
+Use `.choices({"red", "green"})` for a string whitelist, or
+`.choices({{"low", Level::low}, {"high", Level::high}})` for an enum.
+An existing `scl2::strenum` mapping is also accepted. Use `.range(low, high)` for
+inclusive bounds and `.validate(predicate, message)` to check the final typed value.
 
-# Combined flags (not yet implemented)
--abc  # equivalent to -a -b -c
-```
+## Input and diagnostics
 
-### Windows Style
-```bash
-/option:value
-/flag
-```
+All input forms include the executable at index zero. Pass argc/argv, a span of
+strings, a string list or a braced list. Use `scl2::warguments` for wide input.
+On Windows `parseProcessArguments()` reads the Unicode process command line
+and converts it to UTF-8 for the narrow parser. Explicit argv is used as supplied.
 
-## Parse Policies
+`parse` prints help/version to stdout and errors to stderr. `tryParse` is silent.
+`parseKnown` is silent and returns unmatched tokens in `remaining` in input order.
+The parser never exits. The result converts to true only on success. Help and
+version return exit code 0, input errors 2. Inspect `status`, `code`, `parameter`,
+`value`, `index` (option or positional index, npos if absent) and `message`.
+Invalid declarations can throw standard exceptions.
 
-Control argument validation and behavior:
-
-```cpp
-enum parse_policy {
-    Null                = 0,          // No special handling
-    FailIfEmptyValue    = 1 << 0,     // Error on empty values
-    FailIfUnknown       = 1 << 1,     // Error on unknown options
-    AllowEqualSign      = 1 << 2,     // Allow --option=value syntax
-    HelpAboutBlocking   = 1 << 3      // Stop and exit if help/version detected
-};
-```
-
-### Example with Policies
-```cpp
-// Strict mode: fail on unknown options and empty values
-scl2::arguments args(argc, argv, 
-    FailIfEmptyValue | FailIfUnknown);
-
-// Allow equals syntax
-scl2::arguments args(argc, argv, 
-    AllowEqualSign);
-```
-
-## Function Reference
-
-### Constructor
-```cpp
-basic_arguments(int argc, CharT** argv);
-basic_arguments(int argc, CharT** argv, parse_policy policy);
-basic_arguments(int argc, CharT** argv, parse_policy policy, argument_style style);
-```
-
-### name
-```cpp
-string_type name() const;
-```
-Returns the program name (`argv[0]`). This is automatically extracted and not treated as an option.
-
-### empty
-```cpp
-bool empty() const;
-```
-Returns `true` if there are no arguments (only `argv[0]` or less).
-
-### addParameter (String)
-```cpp
-void addParameter(const string_type& name, 
-                  string_type& value, 
-                  const string_type& default_value = string_type());
-```
-
-### addParameter (Integral)
-```cpp
-template<typename T>
-requires(std::is_integral_v<T> && !std::is_same_v<T, bool>)
-void addParameter(const string_type& name, 
-                  T& value, 
-                  T default_value = 0, 
-                  int base = 10);
-```
-Supports any base from 2 to 36.
-
-### addParameter (Floating-Point)
-```cpp
-template<typename T>
-requires(std::is_floating_point_v<T>)
-void addParameter(const string_type& name, 
-                  T& value, 
-                  std::optional<T> default_value = std::nullopt);
-```
-
-### addParameter (Boolean)
-```cpp
-void addParameter(const string_type& name, 
-                  bool& value, 
-                  bool default_value = false);
-```
-Accepts: `true/false`, `yes/no`, `on/off`, `1/0`
-
-### addFlag
-```cpp
-void addFlag(const string_type& name, 
-             bool& value, 
-             bool default_value = false);
-```
-Sets to `true` if present, ignores value.
-
-### addEnum
-```cpp
-void addEnum(const string_type& name, 
-             int& value, 
-             const std::map<string_type, int>& options, 
-             int default_value = 0);
-
-// Template overload for enum types
-template<typename E>
-requires std::is_enum_v<E>
-void addEnum(const string_type& name, 
-             E& value, 
-             const std::map<string_type, E>& options, 
-             E default_value = static_cast<E>(0));
-```
-
-The template overload automatically converts between enum types and integers, allowing direct use of enums without manual casting.
-
-### addHelp
-```cpp
-void addHelp(std::function<void()> helpFunction);
-```
-Registers a help handler function to be called when `--help` is detected.
-
-```cpp
-args.addHelp([]() {
-    std::cout << "Usage: program [OPTIONS]\n"
-              << "Options:\n"
-              << "  --name NAME  Set the name\n"
-              << "  --help       Show this help message\n";
-});
-```
-
-> [!IMPORTANT]
-> Call `addHelp()` as early as possible, ideally before other `addParameter()` calls. If `HelpAboutBlocking` policy is set, the help function will be called and the program will exit immediately when `--help` is detected, preventing other parameters from being parsed.
-
-If `HelpAboutBlocking` policy is set, the program will exit after calling the help function.
-
-### addVersion
-```cpp
-void addVersion(std::function<void()> versionFunction);
-```
-Registers a version handler function to be called when `--version` is detected.
-
-```cpp
-args.addVersion([]() {
-    std::cout << scl2::about() << std::endl;
-});
-```
-
-> [!IMPORTANT]
-> Call `addVersion()` as early as possible, ideally before other `addParameter()` calls. If `HelpAboutBlocking` policy is set, the version function will be called and the program will exit immediately when `--version` is detected, preventing other parameters from being parsed.
-
-If `HelpAboutBlocking` policy is set, the program will exit after calling the version function.
-
-### addParameter (Custom Types)
-```cpp
-template<typename T>
-requires requires(T& t, const string_type& s) {
-    requires std::is_class_v<T>;
-    requires requires { t.deserialize(s); } || requires { t.deserialise(s); };
-}
-void addParameter(const string_type& name, 
-                  T& value, 
-                  std::optional<T> default_value = std::nullopt);
-```
-
-## Advanced Usage
-
-### Hexadecimal Numbers
-```cpp
-int flags;
-args.addParameter("--flags", flags, 0, 16);
-
-// Usage: --flags 0xFF or --flags FF
-```
-
-### Binary Numbers
-```cpp
-int mask;
-args.addParameter("--mask", mask, 0, 2);
-
-// Usage: --mask 10110101
-```
-
-### Enum Type Support
-```cpp
-enum class ServiceCommand : int { 
-    Null = 0, 
-    Install = 1, 
-    Uninstall = 2, 
-    Start = 3, 
-    Stop = 4, 
-    Restart = 5, 
-    Status = 6 
-};
-
-ServiceCommand cmd = ServiceCommand::Null;
-
-args.addEnum("--service", cmd, {
-    { "install", ServiceCommand::Install },
-    { "uninstall", ServiceCommand::Uninstall },
-    { "start", ServiceCommand::Start },
-    { "stop", ServiceCommand::Stop },
-    { "restart", ServiceCommand::Restart },
-    { "status", ServiceCommand::Status }
-}, ServiceCommand::Start);
-
-// Now you can use cmd directly in switch statements
-switch (cmd) {
-    case ServiceCommand::Install:
-        // handle install
-        break;
-    case ServiceCommand::Start:
-        // handle start
-        break;
-    // ...
-}
-```
-
-### Custom Deserializers
-```cpp
-class Point {
-    int x, y;
-public:
-    void deserialize(const std::string& s) {
-        auto pos = s.find(',');
-        if (pos == std::string::npos)
-            throw std::invalid_argument("Expected format: x,y");
-        x = std::stoi(s.substr(0, pos));
-        y = std::stoi(s.substr(pos + 1));
-    }
-};
-
-Point position;
-args.addParameter("--pos", position);
-// Usage: --pos 100,200
-```
-
-### Wide Character Support
-```cpp
-scl2::warguments args(argc, argv);
-
-std::wstring name;
-args.addParameter(L"--name", name, L"default");
-```
-
-## Error Handling
-
-All parameter parsing can throw `parameter_error`:
-
-```cpp
-try {
-    scl2::arguments args(argc, argv, FailIfUnknown);
-    
-    int port;
-    args.addParameter("--port", port, 8080);
-    
-} catch (const scl2::parameter_error& e) {
-    std::cerr << "Error: " << e.what() << std::endl;
-    return 1;
-}
-```
-
-Common errors:
-- Invalid numeric format
-- Unknown option (with `FailIfUnknown` policy)
-- Empty value (with `FailIfEmptyValue` policy)
-- Invalid enum value
-- Custom deserializer exceptions
-
-## Best Practices
-
-### 1. Use Descriptive Names
-```cpp
-// Good
-args.addParameter("--output-file", output);
-
-// Less clear
-args.addParameter("-o", output);
-```
-
-### 2. Provide Sensible Defaults
-```cpp
-int timeout;
-args.addParameter("--timeout", timeout, 30);  // 30 seconds default
-```
-
-### 3. Use Flags for Booleans
-```cpp
-// Prefer addFlag for simple presence checks
-bool verbose;
-args.addFlag("--verbose", verbose);
-
-// Use addParameter when explicit true/false needed
-bool enable;
-args.addParameter("--enable-feature", enable, false);
-```
-
-### 4. Group Related Policies
-```cpp
-const auto strict_policy = FailIfEmptyValue | FailIfUnknown;
-scl2::arguments args(argc, argv, strict_policy);
-```
-
-## Implementation Notes
-
-- Uses `std::from_chars` for high-performance number parsing
-- Zero runtime overhead for type checking (concepts + `if constexpr`)
-- Template functions are header-only
-- Supports both US (`deserialize`) and UK (`deserialise`) spelling
-- Built on `scl2::basic_stringlist<CharT>` for efficient string handling
-
-## See Also
-
-- [`stringlist`](stringlist.md) - Underlying string list implementation
-- [`bytearray`](bytearray.md) - For binary configuration formats
-
-## Version History
-
-- **v1.0.0** - Initial release with full template support
-  - Integral types with arbitrary base
-  - Floating-point types via `std::from_chars`
-  - Custom deserializable types
-  - Multiple parsing styles and policies
+Use `.help(text)` and `.metavar(text)` on handles. Call `usage()` or `help()`
+on the parser to format text. The names `-h`, `--help` and `--version` are reserved.
+Call `setVersion(text)` to enable version output.

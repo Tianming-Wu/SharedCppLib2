@@ -3,6 +3,7 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Breaking change in [arguments](doc/arguments.md). Declare parameters before parsing and move `argc, argv` to `parse()`. Typed handles support both external and parser-owned values. Added positional arguments, nested commands, generated help and structured diagnostics.
 - Added opt-in [memory limits](doc/memory_limits.md) for JSON, JSON2, TOML, XML2, PNG, zlib and XKeyDB, plus limits for HTTP servers and delimiter framing. Rebuild consumers because the layout of several classes changed.
 - Fixed repeated JSON2 index sorting during semantic parsing. HTTP now releases incomplete requests on disconnect and retries partial writes.
 - Decode zlib streams incrementally and enforce PNG scanline lengths during inflation. Fixed alignment when switching from fixed to stored blocks. Decoding rejects preset dictionaries and trailing bytes.
