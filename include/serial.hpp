@@ -109,7 +109,7 @@ public:
     /// @note Windows opens with no sharing, so a port another program holds cannot be
     ///       opened. The name is kept even when opening fails, so portName() reports what
     ///       was tried.
-    bool open(const std::string& name, const settings& config = settings());
+    bool open(const std::string& name, const settings& config = defaultSettings());
 
     /// @brief Release the port. Idempotent, always answers true.
     bool close();
@@ -223,6 +223,8 @@ public:
     static bool portExists(const std::string& name);
 
 private:
+    // Construct the nested aggregate in a complete-class context.
+    static settings defaultSettings() { return {}; }
     void setError(std::uint32_t code, std::string text);
 
     native_handle_type m_handle = invalid_handle;

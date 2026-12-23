@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <version>
 #include <type_traits>
 #include <stdexcept>
 #if __cpp_lib_generator >= 202207L
@@ -94,7 +95,7 @@ struct bitenum_traits_lookup {
 };
 
 #define scl2_bitenum_traits(NAME, MIN, MAX) \
-    template<> struct ::scl2::bitenum_traits_lookup<NAME> { \
+    template<> struct scl2::bitenum_traits_lookup<NAME> { \
         static constexpr size_t bitwidth = sizeof(std::underlying_type_t<NAME>) * 8; \
         static constexpr size_t min = (MIN); \
         static constexpr size_t max = (MAX); \

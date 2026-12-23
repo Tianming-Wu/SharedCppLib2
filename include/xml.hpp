@@ -45,6 +45,7 @@
 */
 #pragma once
 
+#include <version>
 #include <string>
 #include <string_view>
 #include <cstdint>

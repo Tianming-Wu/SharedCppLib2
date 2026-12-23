@@ -60,7 +60,7 @@ inline int wait_slice(clock_type::time_point deadline, std::chrono::milliseconds
     const auto left = std::chrono::duration_cast<ms>(deadline - clock_type::now());
     if (left <= ms::zero()) return 0;
 
-    return static_cast<int>(std::max(std::min(left, cap).count(), 1LL));
+    return static_cast<int>(std::max(std::min(left, cap), ms{1}).count());
 }
 
 /// @brief Throw away the first @p count bytes of a buffer.
