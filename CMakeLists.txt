@@ -68,10 +68,11 @@ add_library(api INTERFACE include/api.hpp)
 # Header-only modules (INTERFACE targets)
 set(INTERFACE_TARGET_LIST
     hmac compression logh rerr bits cache exexception engineering multindex percentage RAII singleinst
-    structural_binding typemask orderedmap undostack
+    structural_binding typemask orderedmap undostack rational
     network base64 unixsocket
 )
 
+add_library(rational INTERFACE include/rational.hpp)
 add_library(hmac INTERFACE include/hmac.hpp)
 add_library(compression INTERFACE include/compression.hpp)
 add_library(logh INTERFACE include/logh.hpp)
