@@ -260,6 +260,25 @@ struct polynomial_division {
     symobject remainder;
 };
 
+// Q(x) with the domain of the input. Every entry in nonzero must be nonzero,
+// even if its factor has disappeared from denominator during cancellation.
+struct rational_form {
+    symobject variable, numerator, denominator;
+    std::vector<symobject> nonzero;
+
+    symobject expression() const; // bare quotient, without the side conditions
+    num::rational64 at(num::rational64 point) const; // checks the original domain
+};
+
+enum class solution_kind { finite, all_in_domain, unresolved };
+struct real_solutions {
+    solution_kind kind = solution_kind::finite;
+    std::vector<symobject> roots; // distinct known roots; finite + empty means no solution
+    std::vector<symobject> nonzero;
+    bool positive_only = false;
+    symobject residual; // unresolved factor, if any
+};
+
 // Assumptions apply to free, unsubscripted scalar names in this context.
 // No global state. Each call starts a new simplification pass.
 class context {
@@ -280,6 +299,14 @@ public:
     // Monic gcd in Q[variable], with gcd(0,0) = 0.
     symobject polynomial_gcd(const symobject& a, const symobject& b, const symobject& variable) const;
 
+    // Univariate exact arithmetic. Pass the original expression to preserve exclusions.
+    rational_form together(const symobject& expr, const symobject& variable) const;
+    rational_form cancel(const symobject& expr, const symobject& variable) const;
+    // Extract rational linear factors and retain the remaining polynomial.
+    symobject factor(const symobject& expr, const symobject& variable) const;
+    // Accepts lhs = rhs or a single expression interpreted as expr = 0.
+    real_solutions solve_real(const symobject& equation, const symobject& variable) const;
+
     // Formula definitions are expanded before simplification and differentiation.
     void define_function(std::string name, std::vector<symobject> parameters, symobject body);
     symobject evaluate(const symobject& expr, const symobject::bindings& values) const;
@@ -288,6 +315,7 @@ public:
     symobject function(std::string name, std::vector<symobject> args) const;
 
 private:
+    friend class algebra;
     friend class simplifier;
     friend class differentiator;
     friend class rewriter;
