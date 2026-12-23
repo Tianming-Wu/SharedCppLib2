@@ -69,7 +69,7 @@ int main()
     check(wrapped == "abc", "strip_bom: the scl2::string overload");
 
     // --- path_to_utf8 ---
-    const fs::path cjk_file = fs::path(L"\u4E2D\u6587\u76EE\u5F55") / L"\u6587\u4EF6.txt";
+    const fs::path cjk_file = fs::path(u8"\u4E2D\u6587\u76EE\u5F55") / u8"\u6587\u4EF6.txt";
     check(scl2::path_to_utf8(cjk_file.filename()) == "\xE6\x96\x87\xE4\xBB\xB6.txt",
           "path_to_utf8: the filename bytes are UTF-8");
     check(scl2::is_valid_utf8(scl2::path_to_utf8(cjk_file)),
@@ -78,7 +78,7 @@ int main()
           "path_to_utf8: the text goes back into a path");
 
     std::error_code ec;
-    const fs::path probe_dir = fs::temp_directory_path() / L"scl2_encoding_test_\u4E2D\u6587";
+    const fs::path probe_dir = fs::temp_directory_path() / u8"scl2_encoding_test_\u4E2D\u6587";
     fs::remove_all(probe_dir, ec);
     fs::create_directories(probe_dir, ec);
     check(fs::is_directory(probe_dir, ec),
@@ -89,6 +89,7 @@ int main()
     // --- from_codepage / to_codepage ---
     // "你好" is E4 BD A0 E5 A5 BD in UTF-8 and C4 E3 BA C3 in GBK (936).
     const std::string nihao_utf8 = "\xE4\xBD\xA0\xE5\xA5\xBD";
+#ifdef _WIN32
     const std::string nihao_gbk = "\xC4\xE3\xBA\xC3";
 
     check(scl2::to_codepage(936, nihao_utf8) == nihao_gbk, "to_codepage(936): the GBK bytes");
@@ -107,9 +108,15 @@ int main()
     catch (const std::runtime_error&) { threw = true; }
     check(threw, "from_codepage: an unknown code page throws");
 
+#else
+    check(scl2::from_codepage(936, nihao_utf8) == nihao_utf8 &&
+          scl2::to_codepage(936, nihao_utf8) == nihao_utf8,
+          "non-Windows code page conversions preserve UTF-8 bytes");
+#endif
     check(scl2::from_ansi(scl2::to_ansi("plain ascii")) == "plain ascii",
           "from_ansi / to_ansi: ascii round trip");
 
+#ifdef _WIN32
     // --- console code page ---
     const auto before = platform::windows::enable_utf8_console();
     check(GetConsoleOutputCP() == CP_UTF8 || GetConsoleOutputCP() == 0,
@@ -121,6 +128,7 @@ int main()
           "restore_console_code_pages: the output code page is back");
     check(GetConsoleCP() == before.input, "restore_console_code_pages: the input code page is back");
 
+#endif
     // --- U+FFFD on the library's own conversion (string module) ---
     const std::wstring mixed = scl2::str_to_wstr(std::string("\xE4\xBD\xA0\x80\xE5\xA5\xBD"));
     check(mixed == std::wstring(L"\u4F60\uFFFD\u597D"),

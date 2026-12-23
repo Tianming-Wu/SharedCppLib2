@@ -10,6 +10,8 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 using namespace std::chrono_literals;
@@ -312,6 +314,22 @@ void nativeWait()
     CloseHandle(eventHandle);
     CHECK(loop.exec() == 7);
 }
+#else
+void nativeWait()
+{
+    event_loop loop;
+    int fds[2];
+    CHECK(::pipe(fds) == 0);
+    for (int i = 0; i < 100; ++i)
+        CHECK(loop.watch(fds[0], [] { CHECK(false); }));
+    auto token = loop.watch(fds[0], [&] { loop.quit(7); });
+    CHECK(token);
+    // The registration duplicates the descriptor and survives closing the original.
+    CHECK(::close(fds[0]) == 0);
+    CHECK(::write(fds[1], "x", 1) == 1);
+    CHECK(loop.exec() == 7);
+    CHECK(::close(fds[1]) == 0);
+}
 #endif
 
 struct message : event { int value = 17; };
@@ -572,9 +590,7 @@ int main()
         RUN_TEST(asyncResults);
         RUN_TEST(migrateWhilePosting);
         RUN_TEST(shutdownRace);
-#ifdef _WIN32
         RUN_TEST(nativeWait);
-#endif
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s: %s\n", stage, e.what());
         return 1;

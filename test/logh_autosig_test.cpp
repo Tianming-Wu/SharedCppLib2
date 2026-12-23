@@ -170,7 +170,12 @@ void testCallSites()
     const bool shift_ok = contains(out, "[sigtest::operator <<] operator <<")
         || contains(out, "[sigtest::operator<<] operator <<");
     check(shift_ok, "signature / free operator<<", out);
+    // GCC and Clang put template substitutions after the parameter list.
+#ifdef _MSC_VER
     check(contains(out, "[sigtest::tmpl<double>] tmpl 3.5"), "signature / template", out);
+#else
+    check(contains(out, "[sigtest::tmpl] tmpl 3.5"), "signature / template", out);
+#endif
     // 匿名命名空间保留，两种拼写都算对（MSVC / GCC）
     const bool anon_ok = contains(out, "[`anonymous-namespace'::anonHelper] anonymous namespace")
         || contains(out, "[{anonymous}::anonHelper] anonymous namespace");
