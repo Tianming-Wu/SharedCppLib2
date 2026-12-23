@@ -59,7 +59,6 @@ private:
 // weak reference so it can unlink itself when it is destroyed.
 struct connection {
     object* receiver = nullptr;      // nullptr for free-function connections
-    sigbase* signal = nullptr;       // the signal this link belongs to
     slot_id slot;                    // slot identity, only used to match on disconnect
     std::shared_ptr<void> callable;  // type-erased std::function<void(Args...)>
     std::function<void()> unlink;    // removes this link from its signal
@@ -75,7 +74,8 @@ class signal : public sigbase {
     static_assert(!(sizeof...(Args) == 1 && std::is_same_v<std::tuple<Args...>, std::tuple<void>>),
         "scl2::event::signal: use signal<> for a signal with no arguments, not signal<void>");
 
-    using arg_tuple = std::tuple<Args...>;
+    // A queued const T& needs its own value even when the caller passes a temporary.
+    using arg_tuple = std::tuple<std::decay_t<Args>...>;
 
 public:
     signal() = default;
@@ -86,7 +86,7 @@ public:
     // unconnected -- and assignment leaves the destination's own connections
     // untouched. This keeps a class that owns a signal copyable even though the
     // signal itself holds a mutex.
-    signal(const signal&) noexcept {}
+    signal(const signal&) {}
     signal& operator=(const signal&) noexcept { return *this; }
 
     // Deferred emission: slots are NOT called here. Every connection is queued
@@ -95,16 +95,9 @@ public:
     void emit(Args... args) {
         arg_tuple tuple(std::forward<Args>(args)...);
 
-        std::vector<slot_t> callables;
-        {
-            std::lock_guard<std::mutex> lock(m_connMutex);
-            callables.reserve(ec_connections.size());
-            for (const auto& conn : ec_connections) callables.push_back(conn->callable);
-        }
-
-        for (const auto& erased : callables) {
-            auto callable = std::static_pointer_cast<std::function<void(Args...)>>(erased);
-            application::post([callable, tuple] { std::apply(*callable, tuple); });
+        for (const auto& conn : snapshot()) {
+            auto callable = std::static_pointer_cast<std::function<void(Args...)>>(conn->callable);
+            application::post([callable, tuple]() mutable { std::apply(*callable, tuple); });
         }
     }
 
@@ -112,7 +105,7 @@ public:
     // Not synchronised with connect/disconnect; use it only where you know the
     // calling context is safe (typically while already on the event-loop thread).
     void inline_emit(Args... args) {
-        for (const auto& conn : ec_connections) {
+        for (const auto& conn : snapshot()) {
             auto callable = std::static_pointer_cast<std::function<void(Args...)>>(conn->callable);
             (*callable)(std::forward<Args>(args)...);
         }
@@ -121,8 +114,16 @@ public:
 private:
     using slot_t = std::shared_ptr<void>;
 
-    std::vector<std::shared_ptr<connection>> ec_connections;
-    mutable std::mutex m_connMutex;   // guards ec_connections
+    struct wiring {
+        std::mutex mutex;
+        std::vector<std::shared_ptr<connection>> links;
+    };
+    std::shared_ptr<wiring> m_wiring = std::make_shared<wiring>();
+
+    auto snapshot() const {
+        std::lock_guard lock(m_wiring->mutex);
+        return m_wiring->links;
+    }
 
 protected:
 
@@ -131,43 +132,40 @@ protected:
     std::shared_ptr<connection> ec_connect(object* receiver, slot_id slot, slot_t callable) {
         auto conn = std::make_shared<connection>();
         conn->receiver = receiver;
-        conn->signal = this;
         conn->slot = std::move(slot);
         conn->callable = std::move(callable);
 
-        // The unlink closure keeps a raw pointer (not a shared_ptr) to this very
-        // record, to avoid a reference cycle. As long as the record is alive its
-        // signal is alive too, so `this` stays valid.
-        connection* raw = conn.get();
-        conn->unlink = [this, raw] {
-            std::lock_guard<std::mutex> lock(m_connMutex);
-            std::erase_if(ec_connections,
-                [raw](const std::shared_ptr<connection>& c) { return c.get() == raw; });
+        // A receiver can be torn down concurrently with the signal.
+        conn->unlink = [weak = std::weak_ptr(m_wiring), raw = conn.get()] {
+            if (auto state = weak.lock()) {
+                std::lock_guard lock(state->mutex);
+                std::erase_if(state->links, [raw](const auto& c) { return c.get() == raw; });
+            }
         };
 
         {
-            std::lock_guard<std::mutex> lock(m_connMutex);
-            ec_connections.push_back(conn);
+            std::lock_guard<std::mutex> lock(m_wiring->mutex);
+            m_wiring->links.push_back(conn);
         }
         return conn;
     }
 
     void ec_disconnect(object* receiver, slot_id slot) {
-        std::lock_guard<std::mutex> lock(m_connMutex);
+        std::lock_guard<std::mutex> lock(m_wiring->mutex);
         // only remove the first one found, if multiple connections exist, only one will be removed.
-        auto it = std::find_if(ec_connections.begin(), ec_connections.end(),
+        auto it = std::find_if(m_wiring->links.begin(), m_wiring->links.end(),
             [receiver, slot](const std::shared_ptr<connection>& conn) {
                 return conn->receiver == receiver && conn->slot == slot;
             });
         
-        if (it != ec_connections.end()) {
-            ec_connections.erase(it);
+        if (it != m_wiring->links.end()) {
+            m_wiring->links.erase(it);
         }
     }
 
     void ec_disconnect_all(object* receiver, slot_id slot) {
-        std::lock_guard<std::mutex> lock(m_connMutex);
-        std::erase_if(ec_connections,
+        std::lock_guard<std::mutex> lock(m_wiring->mutex);
+        std::erase_if(m_wiring->links,
             [receiver, slot](const std::shared_ptr<connection>& conn) {
                 return conn->receiver == receiver && conn->slot == slot;
             });

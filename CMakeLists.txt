@@ -76,3 +76,12 @@ install(FILES
     DESTINATION ${SCL2EVENT_CMAKEDIR}
 )
 
+
+option(SCL2EVENT_BUILD_TESTS "Build event subsystem tests" OFF)
+if(SCL2EVENT_BUILD_TESTS)
+    enable_testing()
+    add_executable(event_tests tests/events.cpp)
+    target_link_libraries(event_tests PRIVATE scl2event::utils)
+    add_test(NAME events COMMAND event_tests)
+    set_tests_properties(events PROPERTIES TIMEOUT 15)
+endif()

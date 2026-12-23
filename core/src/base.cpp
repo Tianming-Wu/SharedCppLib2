@@ -34,9 +34,8 @@ object::~object()
     } else application::unregisterRootObject(this);
 
     // An object destruction also destroys all its children.
-    for(object* child : m_children) {
-        delete child;
-    }
+    // Each child removes itself from the vector.
+    while (!m_children.empty()) delete m_children.back();
 }
 
 void object::setParent(object *new_parent)
