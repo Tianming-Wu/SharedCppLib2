@@ -96,7 +96,7 @@ std::shared_ptr<void> event_loop::watch(native_handle handle, std::function<void
     return m_context->watch(handle, std::move(ready));
 }
 
-void event_loop::dispatchEvent(event* e)
+void event_loop::broadcastEvent(event* e)
 {
     if (current() != this) throw std::logic_error("Wrong event thread");
     std::vector<std::shared_ptr<detail::target>> roots;
@@ -172,22 +172,6 @@ bool detail::context::post(std::function<void()> task)
     }
     wake();
     return true;
-}
-
-void detail::context::dispatch(std::function<void()>& fn)
-{
-    // A nested synchronous broadcast shares the outer callback's handoff barrier.
-    if (inCallback) return fn();
-    inCallback = true;
-    struct finish {
-        context& ctx;
-        ~finish() {
-            ctx.inCallback = false;
-            for (auto& publish : ctx.handoffs) publish();
-            ctx.handoffs.clear();
-        }
-    } guard{*this};
-    fn();
 }
 
 void detail::context::tick()

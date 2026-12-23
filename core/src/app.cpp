@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "base.hpp"
 #include "context.hpp"
 
 #include <SharedCppLib2/platform.hpp>
@@ -32,9 +33,19 @@ int application::run() { return m_loop.exec(); }
 void application::tick() { m_loop.m_context->tick(); }
 void application::waitForWork() { m_loop.m_context->waitForWork(); }
 
-void application::dispatchEvent(event* e)
+bool application::sendEvent(object* receiver, event* e)
 {
-    if (auto* loop = event_loop::current()) loop->dispatchEvent(e);
+    return receiver && receiver->sendEvent(e);
+}
+
+bool application::postEvent(object* receiver, std::unique_ptr<event> e)
+{
+    return receiver && receiver->postEvent(std::move(e));
+}
+
+void application::broadcastEvent(event* e)
+{
+    if (auto* loop = event_loop::current()) loop->broadcastEvent(e);
 }
 
 void application::post(std::function<void()> task)

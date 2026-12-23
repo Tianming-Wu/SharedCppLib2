@@ -61,7 +61,8 @@ class weak_invoker {
     friend class object;
     std::weak_ptr<detail::target> m_target;
 public:
-    bool post(std::function<void()> task) const;
+    bool post(std::move_only_function<void()> task) const;
+    bool postEvent(std::unique_ptr<event> e) const;
     bool isCurrentThread() const;
 };
 
@@ -197,7 +198,7 @@ public:
     bool moveToThread(event_loop& target);
     bool isCurrentThread() const;
     weak_invoker weakInvoker() const;
-    bool invoke(std::function<void()> task) const {
+    bool invoke(std::move_only_function<void()> task) const {
         return weakInvoker().post(std::move(task));
     }
 
@@ -220,8 +221,12 @@ public:
     // Event handling, override this to handle events.
     virtual void onEvent([[maybe_unused]] event* e) {}
     
-    // Synchronous broadcast to this subtree. The caller owns the event.
-    void onDispatch(event* e);
+    /// Borrow e for one immediate delivery. True iff onEvent ran.
+    bool sendEvent(event* e);
+    /// Queue one owned event, even on the owner thread. True iff accepted.
+    bool postEvent(std::unique_ptr<event> e);
+    /// Synchronous broadcast to this subtree. The caller owns the event.
+    void broadcastEvent(event* e);
 
     void installEventFilter(object* filter);
 
@@ -307,6 +312,10 @@ public:
 
 private:
     friend class event_loop;
+    template<class Eligible>
+    static bool deliverEvent(event* e, const std::shared_ptr<detail::target>& receiver,
+                             const std::vector<std::weak_ptr<detail::target>>& filters,
+                             Eligible eligible);
     static void broadcast(event* e, const std::vector<std::shared_ptr<detail::target>>& roots);
 
     object* m_parent = nullptr;
@@ -335,7 +344,7 @@ private:
     }
 };
 
-// A borrowed payload during dispatch. No parent, thread affinity or loop registration.
+// An event has no parent or thread affinity. Handlers borrow it only for the call.
 class event {
 public:
     virtual ~event() = default;

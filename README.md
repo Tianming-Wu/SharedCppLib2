@@ -69,14 +69,38 @@ return result;
 - A successful post means accepted, not guaranteed delivery. Destruction
   cancels outstanding object callbacks. Handle exceptions inside callbacks.
 
-### Synchronous events
+### Sending, posting and broadcasting events
 
-An `event` is a polymorphic payload independent of `object`. It has no parent
-and can be constructed before a loop exists. Keep it alive until dispatch
-returns. Use `application::dispatchEvent(&e)` to visit all roots on the
-current loop, or `root.onDispatch(&e)` to restrict delivery to one subtree.
+An `event` is a polymorphic payload with no parent or thread affinity.
+Handlers borrow the event for the duration of the call. For an event type
+`Refresh` derived from `se::event` and an object named `session`:
 
-Dispatch snapshots the forest and filter lists before invoking user code.
+```cpp
+Refresh refresh;
+session.sendEvent(&refresh);                     // only session, now
+session.postEvent(std::make_unique<Refresh>());   // only session, queued
+session.broadcastEvent(&refresh);                // session and its descendants
+se::application::broadcastEvent(&refresh);       // every root on this loop
+```
+
+- `sendEvent` is synchronous and returns true if `onEvent` ran. It returns
+  false on the wrong thread, a null event, filtering or a disappearing
+  receiver. It never blocks waiting for a different thread.
+- `postEvent` always queues, even on the owner thread. It takes a
+  `std::unique_ptr<event>`, also on rejection. True means queued. The
+  event follows the receiver across moves in the same FIFO as `invoke`.
+  It is released after handling or when discarded. Own the data inside
+  an asynchronous event as well. Use `dest.postEvent(...)` on a saved
+  `weakInvoker()` if an external callback can outlive the receiver.
+- `application::sendEvent(&session, &refresh)` and
+  `application::postEvent(&session, std::make_unique<Refresh>())` are
+  equivalent to the corresponding object calls. Keep the receiver alive
+  for the call. The application overloads reject a null receiver.
+- `broadcastEvent` borrows one event synchronously on the current thread.
+  The object form visits a subtree. The application and event loop forms
+  visit the entire local forest. No event is forwarded to other loops.
+
+Broadcast snapshots the forest and filter lists before invoking user code.
 It visits parents before children in insertion order. A filter returning
 `true` skips the target and its subtree. Otherwise `onEvent(&e)` runs once.
 New nodes wait for the next broadcast. Deletion, deferred deletion, a change

@@ -42,7 +42,7 @@ public:
     bool postAt(std::chrono::steady_clock::time_point due,
                 std::function<void()> task, std::weak_ptr<void> guard = {});
     std::shared_ptr<void> watch(native_handle handle, std::function<void()> ready);
-    void dispatchEvent(event* e);
+    void broadcastEvent(event* e);
 };
 
 } // namespace scl2::event

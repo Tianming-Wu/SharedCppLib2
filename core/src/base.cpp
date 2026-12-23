@@ -6,7 +6,7 @@
 
 namespace scl2::event {
 
-bool weak_invoker::post(std::function<void()> task) const
+bool weak_invoker::post(std::move_only_function<void()> task) const
 {
     auto target = m_target.lock();
     if (!target || !task) return false;
@@ -24,6 +24,15 @@ bool weak_invoker::post(std::function<void()> task) const
         return true;
     }
     return false;
+}
+
+bool weak_invoker::postEvent(std::unique_ptr<event> e) const
+{
+    if (!e) return false;
+    // post() checks the receiver again on the owning thread before entering here.
+    return post([weak = m_target, payload = std::move(e)] {
+        if (auto target = weak.lock()) target->instance->sendEvent(payload.get());
+    });
 }
 
 bool weak_invoker::isCurrentThread() const
@@ -181,7 +190,46 @@ void object::installEventFilter(object* filter)
     m_eventFilters.push_back(filter->m_target);
 }
 
-void object::onDispatch(event* e)
+// Filters can delete or move the receiver. Hold only its token across callbacks.
+template<class Eligible>
+bool object::deliverEvent(event* e, const std::shared_ptr<detail::target>& receiver,
+                          const std::vector<std::weak_ptr<detail::target>>& filters,
+                          Eligible eligible)
+{
+    if (!eligible()) return false;
+    for (const auto& weak : filters) {
+        weak_invoker filter;
+        filter.m_target = weak;
+        if (!filter.isCurrentThread()) continue;
+        auto state = weak.lock();
+        if (state->deleting) continue;
+        if (state->instance->eventFilter(e) || !eligible()) return false;
+    }
+    receiver->instance->onEvent(e);
+    return true;
+}
+
+bool object::sendEvent(event* e)
+{
+    if (!e || !isCurrentThread()) return false;
+    auto ctx = event_loop::current()->m_context;
+    auto state = m_target;
+    auto filters = m_eventFilters;
+    bool delivered = false;
+    ctx->dispatch([&] {
+        delivered = deliverEvent(e, state, filters, [&] {
+            return state->alive && state->owner.load().lock() == ctx && !state->deleting;
+        });
+    });
+    return delivered;
+}
+
+bool object::postEvent(std::unique_ptr<event> e)
+{
+    return weakInvoker().postEvent(std::move(e));
+}
+
+void object::broadcastEvent(event* e)
 {
     requireOwner();
     broadcast(e, {m_target});
@@ -231,28 +279,13 @@ void object::broadcast(event* e, const std::vector<std::shared_ptr<detail::targe
         return true;
     };
 
-    std::function<void()> deliver = [&] {
+    ctx->dispatch([&] {
         for (size_t i = 0; i < nodes.size(); ++i) {
             auto& node = nodes[i];
-            if ((node.parent != none && nodes[node.parent].blocked) || !eligible(i)) {
-                node.blocked = true;
-                continue;
-            }
-            for (const auto& weak : node.filters) {
-                weak_invoker filter;
-                filter.m_target = weak;
-                if (!filter.isCurrentThread()) continue;
-                auto state = weak.lock();
-                if (state->deleting) continue;
-                if (state->instance->eventFilter(e) || !eligible(i)) {
-                    node.blocked = true;
-                    break;
-                }
-            }
-            if (!node.blocked) node.state->instance->onEvent(e);
+            node.blocked = (node.parent != none && nodes[node.parent].blocked) ||
+                !deliverEvent(e, node.state, node.filters, [&] { return eligible(i); });
         }
-    };
-    ctx->dispatch(deliver);
+    });
 }
 
 void object::destroyLater()

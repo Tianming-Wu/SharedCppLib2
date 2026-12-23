@@ -271,6 +271,100 @@ struct observer : object {
     }
 };
 
+struct owned_message : message {
+    explicit owned_message(int& destroyed) : destroyed(destroyed) {}
+    ~owned_message() override { ++destroyed; }
+    owned_message(const owned_message&) = delete;
+    int& destroyed;
+};
+
+void targetedEvents()
+{
+    int destroyed = 0;
+    application app;
+    observer root, child(&root), other, filter;
+    message payload;
+    std::vector<int> log;
+    root.action = [&] { log.push_back(1); };
+    child.action = [&] { log.push_back(2); };
+    other.action = [&] { log.push_back(3); };
+    root.installEventFilter(&filter);
+    filter.filter = [&] { log.push_back(0); return false; };
+    CHECK(application::sendEvent(&root, &payload));
+    CHECK((log == std::vector{0, 1}));
+    log.clear();
+    CHECK(!root.sendEvent(nullptr));
+    CHECK(!application::sendEvent(nullptr, &payload));
+    CHECK(!root.postEvent(nullptr));
+    CHECK(!application::postEvent(nullptr, std::make_unique<owned_message>(destroyed)));
+    CHECK(destroyed == 1);
+    filter.filter = [&] { log.push_back(0); return true; };
+    CHECK(!root.sendEvent(&payload));
+    CHECK((log == std::vector{0}));
+    log.clear();
+    filter.filter = [&] { log.push_back(0); return false; };
+    CHECK(application::postEvent(&root, std::make_unique<owned_message>(destroyed)));
+    CHECK(root.invoke([&] { log.push_back(4); }));
+    CHECK(child.postEvent(std::make_unique<owned_message>(destroyed)));
+    CHECK(log.empty());
+    application::post([] { application::exit(); });
+    app.run();
+    CHECK((log == std::vector{0, 1, 4, 2}));
+    CHECK(destroyed == 3);
+    CHECK(!root.postEvent(std::make_unique<owned_message>(destroyed)));
+    CHECK(destroyed == 4);
+}
+
+void canceledEvents()
+{
+    int destroyed = 0;
+    event_loop loop;
+    message payload;
+    observer filter;
+    auto* victim = new observer;
+    victim->action = [] { CHECK(false); };
+    auto dest = victim->weakInvoker();
+    CHECK(dest.postEvent(std::make_unique<owned_message>(destroyed)));
+    victim->installEventFilter(&filter);
+    filter.filter = [&] { delete victim; return false; };
+    CHECK(!victim->sendEvent(&payload));
+    CHECK(!dest.postEvent(std::make_unique<owned_message>(destroyed)));
+    auto* deferred = new observer;
+    deferred->action = [] { CHECK(false); };
+    CHECK(deferred->postEvent(std::make_unique<owned_message>(destroyed)));
+    deferred->destroyLater();
+    CHECK(!deferred->sendEvent(&payload));
+    loop.quit();
+    loop.exec();
+    CHECK(destroyed == 3);
+}
+
+void eventMigration()
+{
+    application app;
+    thread worker;
+    message payload;
+    auto* root = new observer;
+    auto dest = root->weakInvoker();
+    int calls = 0;
+    int destroyed = 0;
+    root->action = [&] {
+        CHECK(worker.isCurrentThread());
+        ++calls;
+    };
+    CHECK(root->postEvent(std::make_unique<owned_message>(destroyed)));
+    CHECK(root->moveToThread(&worker));
+    CHECK(!application::sendEvent(root, &payload));
+    CHECK(dest.postEvent(std::make_unique<owned_message>(destroyed)));
+    CHECK(worker.onFinishing([root] { root->destroyLater(); }));
+    worker.start();
+    worker.quit();
+    worker.join();
+    CHECK(calls == 2 && destroyed == 2);
+    CHECK(!dest.postEvent(std::make_unique<owned_message>(destroyed)));
+    CHECK(destroyed == 3);
+}
+
 void broadcastMutation()
 {
     message payload; // construction requires no loop
@@ -301,14 +395,14 @@ void broadcastMutation()
         detached->setParent(&first);
         (new observer(&second))->action = [&] { log.push_back(6); };
     };
-    application::dispatchEvent(&payload);
+    application::broadcastEvent(&payload);
     CHECK((log == std::vector{1, 5, 2}));
     first.action = [&] { log.push_back(1); };
     log.clear();
-    application::dispatchEvent(&payload);
+    application::broadcastEvent(&payload);
     CHECK((log == std::vector{1, 4, 2, 3, 6, 5}));
     log.clear();
-    second.onDispatch(&payload);
+    second.broadcastEvent(&payload);
     CHECK((log == std::vector{2, 3, 6, 5}));
 }
 
@@ -327,11 +421,11 @@ void filterAndReentry()
     leaf->action = [&] { log.push_back(3); };
     sibling->action = [&] { log.push_back(4); };
     filter.filter = [&] { log.push_back(0); return true; };
-    root.onDispatch(&payload);
+    root.broadcastEvent(&payload);
     CHECK((log == std::vector{1, 0, 4}));
     log.clear();
     filter.filter = [&] { log.push_back(0); delete branch; return false; };
-    root.onDispatch(&payload);
+    root.broadcastEvent(&payload);
     CHECK((log == std::vector{1, 0, 4}));
 
     log.clear();
@@ -340,9 +434,9 @@ void filterAndReentry()
     (new observer(victim))->action = [] { CHECK(false); };
     root.action = [&] {
         log.push_back(1);
-        sibling->onDispatch(&payload);
+        sibling->broadcastEvent(&payload);
     };
-    root.onDispatch(&payload);
+    root.broadcastEvent(&payload);
     CHECK((log == std::vector{1, 4, 4, 5}));
 }
 
@@ -361,10 +455,10 @@ void changedAncestorAndReusedAddress()
         slot.emplace(&root).action = [&] { ++calls; };
     };
     grandchild->action = [&] { ++calls; };
-    loop.dispatchEvent(&payload);
+    loop.broadcastEvent(&payload);
     CHECK(calls == 0);
     child->action = {};
-    loop.dispatchEvent(&payload);
+    loop.broadcastEvent(&payload);
     CHECK(calls == 2);
 }
 
@@ -381,7 +475,7 @@ void broadcastMigration()
         CHECK(root->moveToThread(&worker));
         CHECK(root->invoke([&] {
             CHECK(worker.isCurrentThread());
-            child->onDispatch(&payload);
+            child->broadcastEvent(&payload);
             root->destroyLater();
             worker.quit();
         }));
@@ -390,13 +484,16 @@ void broadcastMigration()
         CHECK(worker.isCurrentThread());
         delivered = true;
     };
-    loop.dispatchEvent(&payload);
+    loop.broadcastEvent(&payload);
     worker.join();
     CHECK(delivered);
 }
 
 int main()
 {
+    targetedEvents();
+    canceledEvents();
+    eventMigration();
     broadcastMutation();
     filterAndReentry();
     changedAncestorAndReusedAddress();

@@ -33,7 +33,12 @@ public:
 
     int run();
 
-    static void dispatchEvent(event* e);
+    /// Synchronously deliver to one receiver on its owner thread.
+    static bool sendEvent(object* receiver, event* e);
+    /// Transfer ownership to one receiver's queue. True means accepted.
+    static bool postEvent(object* receiver, std::unique_ptr<event> e);
+    /// Synchronously visit all roots of the calling thread's loop.
+    static void broadcastEvent(event* e);
 
     /// Runs `task` on the application thread during the next tick(). Thread-safe.
     static void post(std::function<void()> task);

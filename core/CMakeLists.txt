@@ -7,6 +7,7 @@ add_library(core STATIC
     src/thread.cpp
 )
 add_library(scl2event::core ALIAS core)
+target_compile_features(core PUBLIC cxx_std_23)
 
 target_link_libraries(core PRIVATE SharedCppLib2::platform)
 

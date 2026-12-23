@@ -20,14 +20,30 @@ struct context : std::enable_shared_from_this<context> {
     size_t treeRevision = 0;
     bool inCallback = false;
     std::vector<std::function<void()>> handoffs;
-    void dispatch(std::function<void()>& fn);
     bool completed = false;
     bool executing = false;
     std::atomic_int code{0};
 
+    template<class F>
+    void dispatch(F&& fn)
+    {
+        // Nested synchronous delivery shares the outer callback's handoff barrier.
+        if (inCallback) return fn();
+        inCallback = true;
+        struct finish {
+            context& ctx;
+            ~finish() {
+                ctx.inCallback = false;
+                for (auto& publish : ctx.handoffs) publish();
+                ctx.handoffs.clear();
+            }
+        } guard{*this};
+        fn();
+    }
+
     struct delivery {
         std::shared_ptr<target> receiver;
-        std::function<void()> call;
+        std::move_only_function<void()> call;
     };
     std::list<delivery> tasks, processing;
     std::vector<std::shared_ptr<target>> roots, deferred;
