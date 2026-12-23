@@ -1,0 +1,11 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# The static library links the SharedCppLib2 platform module privately (for the
+# executable path helpers), so the exported targets need it to be findable.
+find_dependency(SharedCppLib2)
+
+include("${CMAKE_CURRENT_LIST_DIR}/scl2eventTargets.cmake")
+
+check_required_components(scl2event)
