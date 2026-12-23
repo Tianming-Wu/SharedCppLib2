@@ -24,14 +24,20 @@ class integrator {
         return *std::get<std::shared_ptr<const N>>(e.m_value);
     }
 
-    static std::optional<S> elementary(const function_node& f) {
-        if (f.args.size() != 1 || f.subscript || f.superscript) return {};
-        if (f.name == "sin") return -S::function("cos", f.args);
-        if (f.name == "cos") return S::function("sin", f.args);
-        if (f.name == "exp") return S::function("exp", f.args);
-        if (f.name == "sinh") return S::function("cosh", f.args);
-        if (f.name == "cosh") return S::function("sinh", f.args);
+    size_t remaining;
+    struct step { const char* name; int sign; };
+
+    static step next(std::string_view name) {
+        if (name == "sin") return {"cos", -1};
+        if (name == "cos") return {"sin", 1};
+        if (name == "exp") return {"exp", 1};
+        if (name == "sinh") return {"cosh", 1};
+        if (name == "cosh") return {"sinh", 1};
         return {};
+    }
+
+    static bool elementary(const function_node& f) {
+        return f.args.size() == 1 && !f.subscript && !f.superscript && next(f.name).name;
     }
 
     // Check the original tree before cancellation or endpoint substitution.
@@ -65,23 +71,64 @@ class integrator {
         catch (const std::domain_error&) { return {}; }
     }
 
+    // Each step integrates the function and lowers the monomial degree by one.
+    // Account for all generated terms before iterating over a sparse high power.
+    std::optional<S> parts(const function_node& f, const polynomial_coefficients& p,
+                           num::rational64 slope) {
+        size_t count = 0;
+        for (const auto& [degree, coefficient] : p) {
+            if (static_cast<uint64_t>(degree) >= remaining - count) return {};
+            count += static_cast<size_t>(degree) + 1;
+        }
+        remaining -= count;
+        std::vector<S> terms;
+        terms.reserve(count);
+        try {
+            for (const auto& [degree, coefficient] : p) {
+                std::string_view name = f.name;
+                S c = coefficient;
+                for (auto k = degree;; --k) {
+                    auto [primitive, sign] = next(name);
+                    name = primitive;
+                    c = ctx.simplify(c * S(num::rational64(sign) / slope));
+                    S term = c * S::function(primitive, f.args);
+                    if (k) term = term * (k == 1 ? x : S::power(x, k));
+                    terms.push_back(std::move(term));
+                    if (!k) break;
+                    c = ctx.simplify(c * S(-k));
+                }
+            }
+            return ctx.simplify(S::make_addition(std::move(terms)));
+        } catch (const std::overflow_error&) {
+            return {};
+        }
+    }
+
     // Match multiplier = c * u' by comparing sparse coefficients.
-    std::optional<S> chain(const S& call, const S& multiplier) const {
+    std::optional<S> chain(const S& call, const S& multiplier) {
         const auto& f = get<function_node>(call);
-        auto base = elementary(f);
-        if (!base || !poly(f.args.front())) return {};
-        auto d = poly(ctx.differentiate(f.args.front(), x));
+        if (!elementary(f)) return {};
+        auto u = poly(f.args.front());
+        if (!u || u->empty()) return {};
         auto p = poly(multiplier);
-        if (!d || d->empty() || !p || d->size() != p->size()) return {};
+        if (!p || p->empty()) return {};
+        if (u->begin()->first == 1 && p->begin()->first > 0) {
+            auto slope = u->begin()->second.exact_value();
+            if (!slope || !slope->numerator()) return {};
+            return parts(f, *p, *slope);
+        }
+        auto d = poly(ctx.differentiate(f.args.front(), x));
+        if (!d || d->size() != p->size()) return {};
         auto lead = d->begin()->second.exact_value();
         if (!lead || !lead->numerator()) return {};
         S c = ctx.simplify(p->begin()->second / S(*lead));
         for (const auto& [k, a] : *d)
             if (!p->contains(k) || !ctx.simplify(c * a).structurally_equal(p->at(k))) return {};
-        return c * *base;
+        auto [name, sign] = next(f.name);
+        return c * S(sign) * S::function(name, f.args);
     }
 
-    std::optional<S> primitive(const S& e) const {
+    std::optional<S> primitive(const S& e) {
         if (!e.contains_variable(x, ctx.config.max_depth)) return e * x;
         if (e.symtype() == type::add) {
             std::vector<S> terms;
@@ -127,7 +174,7 @@ class integrator {
     }
 
 public:
-    integrator(const context& c, const S& variable) : ctx(c), x(variable) {}
+    integrator(const context& c, const S& variable) : ctx(c), x(variable), remaining(c.config.max_terms) {}
 
     static S definite(context local, const S& e, const S& x, const S& lo, const S& hi) {
         if (x.symtype() != type::variable) throw std::invalid_argument("integrate: expected a variable");
@@ -136,7 +183,7 @@ public:
         return integrator(local, x).run(e, &lo, &hi);
     }
 
-    S run(const S& e, const S* lo = nullptr, const S* hi = nullptr) const {
+    S run(const S& e, const S* lo = nullptr, const S* hi = nullptr) {
         auto formal = lo ? S::integral(e, x, *lo, *hi) : S::integral(e, x);
         if (lo && !entire(ctx.has_bodies_ ? ctx.expand_calls(e) : e, 0)) return formal;
         auto a = primitive(ctx.simplify(e));

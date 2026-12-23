@@ -11,7 +11,10 @@ int main() {
     const auto x = S::variable("x"), y = S::variable("y");
     context ctx;
     for (auto input : {"42", "x", "x^2+3x+1", "(x+1)^3", "yx^2", R"(\sin(3x+1))",
-                       R"(\cos(x/2))", R"(2x\cos(x^2))", R"(\exp(-x))", R"(\sinh(x))"}) {
+                       R"(\cos(x/2))", R"(2x\cos(x^2))", R"(\exp(-x))", R"(\sinh(x))",
+                       R"(x\exp(x))", R"(x^2\sin(2x+1))", R"(x^3\cos(-x/2))",
+                       R"((x^2+2x+3)\exp(3x))", R"(yx\sin(x))",
+                       R"(x\sinh(x))", R"(x^2\cosh(2x))"}) {
         auto e = parse_latex(input);
         auto a = e.integrate(x);
         std::cout << input << " -> " << latex_printer::render(a) << std::endl;
@@ -21,6 +24,18 @@ int main() {
     assert(parse_latex(R"(\int_0^1 x^2 dx)").run().exact_value() == (S(1)/3).run().exact_value());
     assert(parse_latex(R"(\int_0^{\pi} \sin(x) dx)").run().exact_value() == 2);
     assert(x.integrate(x, 2, 0).exact_value() == -2);
+    assert(parse_latex(R"(\int_0^1{x\exp(x)}dx)").run().exact_value() == 1);
+    assert(parse_latex(R"(\int_0^{\pi}{x\sin(x)}dx)").run().structurally_equal(constants::pi));
+    assert(parse_latex(R"(\sinh(0)+\cosh(0))").run().exact_value() == 1);
+    assert(parse_latex(R"(x\sin(yx))").integrate(x).symtype() == type::integral);
+    assert(parse_latex(R"(x^2\sin(x^2))").integrate(x).symtype() == type::integral);
+    assert(parse_latex(R"(x^{21}\exp(x))").integrate(x).symtype() == type::integral);
+    assert(parse_latex(R"(x^{1000000}\sin(x))").integrate(x).symtype() == type::integral);
+    context limited;
+    limited.config.max_terms = 3;
+    assert(limited.integrate(parse_latex(R"(x^2\exp(x))"), x).symtype() != type::integral);
+    assert(limited.integrate(parse_latex(R"(x^3\exp(x))"), x).symtype() == type::integral);
+    assert(limited.integrate(parse_latex(R"(x\sin(x)+x\cos(x))"), x).symtype() == type::integral);
     auto unknown = parse_latex(R"(\exp(-x^2))");
     auto a = unknown.integrate(x);
     assert(a.symtype() == type::integral);

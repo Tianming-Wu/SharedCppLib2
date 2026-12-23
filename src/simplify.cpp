@@ -112,6 +112,7 @@ class simplifier {
             const auto& f = get<function_node>(e);
             return !f.subscript && !f.superscript &&
                 (f.name == "sin" || f.name == "cos" || f.name == "exp" ||
+                 f.name == "sinh" || f.name == "cosh" ||
                  f.name == "abs" || f.name == "sqrt") && total(f.args.front());
         }
         default: return false;
@@ -361,8 +362,8 @@ class simplifier {
             if (f.name == "exp" && is(args.front(), 1)) return constants::e;
             if (f.name == "sqrt") return root(std::move(args.front()));
             if (is(args.front(), 0)) {
-                if (f.name == "sin" || f.name == "tan" || f.name == "abs") return 0;
-                if (f.name == "cos" || f.name == "exp") return 1;
+                if (f.name == "sin" || f.name == "sinh" || f.name == "tan" || f.name == "abs") return 0;
+                if (f.name == "cos" || f.name == "cosh" || f.name == "exp") return 1;
             }
             if (f.name == "ln" && is(args.front(), 1)) return 0;
         }

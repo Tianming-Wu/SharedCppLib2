@@ -58,7 +58,7 @@ struct run_config {
     int_float_mode int_float = int_float_mode::keep_separate;
     bool fold_integer_complex = true;   // 折叠纯整数复数（整数档精确，安全）
     int  max_depth = 4096;              // 化简递归深度上限（防爆栈）
-    // Explicit expansion/collection only. Bound generated terms and work separately.
+    // Expansion and collection budgets. Integration by parts also shares max_terms across summands.
     size_t max_terms = 16384;
     size_t max_products = 262144;
 };
@@ -115,6 +115,8 @@ public:
     // The result is simplified. Unknown functions retain formal partial derivatives.
     symobject diff(const symobject& variable) const;
     // One primitive without an arbitrary additive constant, or a formal integral.
+    // Integration by parts handles P(x) times exp, sin, cos, sinh or cosh of ax+b
+    // for nonzero rational a. Excess terms or coefficient overflow keep the integral formal.
     symobject integrate(const symobject& variable) const;
     symobject integrate(const symobject& variable, const symobject& lower, const symobject& upper) const;
     // Pure construction, including for LaTeX input. Bounds must be supplied as a pair.
