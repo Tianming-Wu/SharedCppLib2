@@ -53,6 +53,7 @@ event_loop::~event_loop()
     m_context->tasks.clear();
     m_context->processing.clear();
     m_context->m_timers.clear();
+    m_context->firing.clear();
     m_context->destroyPending();
     localLoop = nullptr;
 }
@@ -187,15 +188,18 @@ void detail::context::tick()
         if (!item.receiver || item.receiver->alive) dispatch(item.call);
     }
 
-    decltype(m_timers) due;
     {
         std::lock_guard lock(mutex);
         const auto now = std::chrono::steady_clock::now();
         while (!stopping && !m_timers.empty() && m_timers.begin()->first <= now)
-            due.insert(m_timers.extract(m_timers.begin()));
+            firing.insert(m_timers.extract(m_timers.begin()));
     }
-    for (auto& [_, entry] : due)
+    // A callback may move another timer already due in this batch.
+    while (!firing.empty()) {
+        auto node = firing.extract(firing.begin());
+        auto& entry = node.mapped();
         if (!entry.guarded || !entry.guard.expired()) dispatch(entry.fire);
+    }
 
     destroyPending();
 }
@@ -211,7 +215,8 @@ void detail::context::destroyPending()
 }
 
 bool detail::context::postAt(std::chrono::steady_clock::time_point due,
-                             std::function<void()> task, std::weak_ptr<void> guard)
+                             std::function<void()> task, std::weak_ptr<void> guard,
+                             std::weak_ptr<target> receiver)
 {
     if (!task) return false;
     const std::weak_ptr<void> empty;
@@ -219,7 +224,7 @@ bool detail::context::postAt(std::chrono::steady_clock::time_point due,
     {
         std::lock_guard lock(mutex);
         if (stopping) return false;
-        m_timers.emplace(due, timer_entry{std::move(task), std::move(guard), guarded});
+        m_timers.emplace(due, timer_entry{std::move(task), std::move(guard), guarded, std::move(receiver)});
     }
     wake();
     return true;

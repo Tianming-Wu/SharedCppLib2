@@ -96,7 +96,6 @@ private:
 
     bool m_singleShot = false;
     bool m_fixedRate = true;
-    bool canMove() const override { return !isActive(); }
     timer_alignment m_alignment = timer_alignment::none;
 
     /// Non-null while armed; the queued firing holds only a weak reference.

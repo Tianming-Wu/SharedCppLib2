@@ -162,9 +162,8 @@ void timerRouting()
     auto* root = new receiver;
     auto* clock = new timer(root);
     clock->setSingleShot(true);
-    clock->start(1h);
-    CHECK(!root->moveToThread(&worker));
-    clock->stop();
+    clock->start(1ms);
+    auto deadline = clock->deadline();
     CHECK(root->moveToThread(&worker));
     bool notified = false;
     object::connect(clock, &timer::timeout, &ui, [&] {
@@ -174,11 +173,74 @@ void timerRouting()
         application::exit();
     });
     CHECK(worker.onFinishing([root] { root->destroyLater(); }));
-    CHECK(clock->invoke([clock] { clock->start(1ms); }));
+    CHECK(clock->invoke([clock, deadline] { CHECK(clock->deadline() == deadline); }));
     worker.start();
     app.run();
     worker.join();
     CHECK(notified);
+}
+
+void migrateDueTimer()
+{
+    application app;
+    thread worker;
+    auto* clock = new timer;
+    clock->setSingleShot(true);
+    bool fired = false;
+    worker.start();
+    timer::singleShot(0ms, [&] {
+        CHECK(clock->moveToThread(&worker));
+        application::exit();
+    });
+    object::connect(clock, &timer::timeout, clock, [&] {
+        CHECK(worker.isCurrentThread() && !fired);
+        fired = true;
+        clock->destroyLater();
+        worker.quit();
+    });
+    clock->start(0ms);
+    app.run();
+    worker.join();
+    CHECK(fired);
+}
+
+void asyncResults()
+{
+    application app;
+    thread worker;
+    struct calculator : object {
+        int twice(std::unique_ptr<int> n) const { return *n * 2; }
+    };
+    auto* target = new calculator;
+    auto answer = target->invokeAsync(&calculator::twice, std::make_unique<int>(21));
+    CHECK(target->moveToThread(&worker));
+    auto failed = target->invokeAsync([] { throw std::runtime_error("from worker"); });
+    auto owner = target->invokeAsync([&] { return worker.isCurrentThread(); });
+    CHECK(answer.wait_for(0ms) == std::future_status::timeout);
+    CHECK(worker.onFinishing([target] { target->destroyLater(); }));
+    worker.start();
+    worker.quit();
+    worker.join();
+    CHECK(answer.get() == 42 && owner.get());
+    bool caught = false;
+    try { failed.get(); }
+    catch (const std::runtime_error& error) { caught = std::string(error.what()) == "from worker"; }
+    CHECK(caught);
+
+    auto* victim = new object;
+    auto canceled = victim->invokeAsync([] { return 7; });
+    delete victim;
+    application::exit();
+    app.run();
+    object stopped;
+    auto rejected = stopped.invokeAsync([] { return 8; });
+    for (auto* future : {&canceled, &rejected}) {
+        CHECK(future->wait_for(0ms) == std::future_status::ready);
+        bool broken = false;
+        try { future->get(); }
+        catch (const std::future_error& error) { broken = error.code() == std::future_errc::broken_promise; }
+        CHECK(broken);
+    }
 }
 
 void migrateWhilePosting()
@@ -503,6 +565,8 @@ int main()
     migration();
     externalLoop();
     timerRouting();
+    migrateDueTimer();
+    asyncResults();
     migrateWhilePosting();
     shutdownRace();
 #ifdef _WIN32

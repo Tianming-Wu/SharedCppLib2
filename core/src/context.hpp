@@ -50,7 +50,8 @@ struct context : std::enable_shared_from_this<context> {
 
     bool post(std::function<void()> task);
     bool postAt(std::chrono::steady_clock::time_point due,
-                std::function<void()> task, std::weak_ptr<void> guard);
+                std::function<void()> task, std::weak_ptr<void> guard,
+                std::weak_ptr<target> receiver = {});
     std::shared_ptr<void> watch(native_handle handle, std::function<void()> ready);
     void quit(int value);
     void tick();
@@ -63,8 +64,10 @@ struct context : std::enable_shared_from_this<context> {
         std::function<void()> fire;
         std::weak_ptr<void> guard;
         bool guarded = false;
+        std::weak_ptr<target> receiver;
     };
-    std::multimap<std::chrono::steady_clock::time_point, timer_entry> m_timers;
+    using timer_queue = std::multimap<std::chrono::steady_clock::time_point, timer_entry>;
+    timer_queue m_timers, firing;
 
     // Wakes the loop: a task was posted, exit was requested, or a handle was
     // added to m_waits. Safe from any thread.

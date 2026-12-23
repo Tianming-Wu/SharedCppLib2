@@ -8,6 +8,7 @@
 #include <mutex>
 #include <algorithm>
 #include <functional>
+#include <future>
 #include <utility>
 #include <type_traits>
 #include <stdexcept>
@@ -202,14 +203,34 @@ public:
         return weakInvoker().post(std::move(task));
     }
 
-    template<class T, class... Params, class... Args>
-    bool invoke(void (T::*method)(Params...), Args&&... args) {
+    template<class T, class Method, class... Args>
+        requires std::is_function_v<Method>
+    bool invoke(Method T::*method, Args&&... args) {
         auto* self = dynamic_cast<T*>(this);
-        if (!self) return false;
-        return invoke([self, method,
-                       values = std::make_tuple(std::forward<Args>(args)...)]() mutable {
-            std::apply([&](auto&... a) { std::invoke(method, self, a...); }, values);
+        if (!self || !method) return false;
+        return invoke([fn = std::bind_front(method, self, std::forward<Args>(args)...)]() mutable {
+            std::move(fn)();
         });
+    }
+
+    /// Always queued. Rejection or discarding the call breaks the promise.
+    template<class F>
+        requires std::invocable<std::decay_t<F>&>
+    auto invokeAsync(F&& fn) {
+        using result = std::invoke_result_t<std::decay_t<F>&>;
+        std::packaged_task<result()> task(std::forward<F>(fn));
+        auto future = task.get_future();
+        invoke(std::move(task));
+        return future;
+    }
+
+    template<class T, class Method, class... Args>
+        requires std::is_function_v<Method>
+    auto invokeAsync(Method T::*method, Args&&... args) {
+        auto* self = dynamic_cast<T*>(this);
+        if (!self || !method) throw std::invalid_argument("Invalid receiver or method");
+        return invokeAsync([fn = std::bind_front(method, self, std::forward<Args>(args)...)]()
+                           mutable -> decltype(auto) { return std::move(fn)(); });
     }
 
     object* parent() const { return m_parent; }
@@ -312,6 +333,7 @@ public:
 
 private:
     friend class event_loop;
+    friend class timer;
     template<class Eligible>
     static bool deliverEvent(event* e, const std::shared_ptr<detail::target>& receiver,
                              const std::vector<std::weak_ptr<detail::target>>& filters,

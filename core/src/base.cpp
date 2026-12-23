@@ -123,9 +123,13 @@ bool object::moveTo(const std::shared_ptr<detail::context>& destination)
         destination->roots.reserve(destination->roots.size() + 1);
         // Do not let a running destination enter the object while the
         // originating callback is still on its stack. Park only this tree.
-        std::list<detail::context::delivery>* parked = nullptr;
+        struct handoff {
+            std::list<detail::context::delivery> tasks;
+            detail::context::timer_queue timers;
+        };
+        handoff* parked = nullptr;
         if (source->inCallback) {
-            auto pending = std::make_shared<std::list<detail::context::delivery>>();
+            auto pending = std::make_shared<handoff>();
             parked = pending.get();
             std::vector<std::shared_ptr<detail::target>> states;
             for (auto* node : tree) states.push_back(node->m_target);
@@ -133,14 +137,15 @@ bool object::moveTo(const std::shared_ptr<detail::context>& destination)
                 {
                     std::lock_guard lock(destination->mutex);
                     for (auto& state : states) state->transit = nullptr;
-                    destination->tasks.splice(destination->tasks.end(), *pending);
+                    destination->tasks.splice(destination->tasks.end(), pending->tasks);
+                    destination->m_timers.merge(pending->timers);
                     --destination->incoming;
                 }
                 destination->wake();
             });
             ++destination->incoming;
         }
-        auto& output = parked ? *parked : destination->tasks;
+        auto& output = parked ? parked->tasks : destination->tasks;
         ++source->treeRevision;
         destination->roots.push_back(m_target);
         std::erase(source->roots, m_target);
@@ -155,8 +160,21 @@ bool object::moveTo(const std::shared_ptr<detail::context>& destination)
         };
         transfer(source->processing);
         transfer(source->tasks);
+
+        // Extract the original nodes to keep deadlines, guards and ordering.
+        auto& timers = parked ? parked->timers : destination->m_timers;
+        auto transferTimers = [&](auto& queue) {
+            for (auto it = queue.begin(); it != queue.end();) {
+                auto current = it++;
+                const auto& entry = current->second;
+                if (!entry.guard.expired() && targets.contains(entry.receiver.lock().get()))
+                    timers.insert(queue.extract(current));
+            }
+        };
+        transferTimers(source->firing);
+        transferTimers(source->m_timers);
         for (auto* node : tree) {
-            node->m_target->transit = parked;
+            node->m_target->transit = parked ? &parked->tasks : nullptr;
             node->m_target->owner.store(destination);
         }
     }

@@ -1,4 +1,5 @@
 #include "timer.hpp"
+#include "context.hpp"
 
 #include <ctime>
 
@@ -110,7 +111,7 @@ void timer::arm()
                    + std::chrono::duration_cast<std::chrono::steady_clock::duration>(wait);
     }
 
-    if (!event_loop::current()->postAt(m_deadline, [this, guard] { fire(guard); }, guard))
+    if (!m_target->owner.load().lock()->postAt(m_deadline, [this, guard] { fire(guard); }, guard, m_target))
         m_armed.reset();
 }
 

@@ -55,7 +55,9 @@ return result;
   caller thread. Use `isCurrentThread()` or `belongsTo(worker)` to check.
 - Move a root from its owner to a thread (even before the first start) or
   a live loop. Children and pending object deliveries follow in FIFO order.
-  Stop active timers and directory watches first. Cross-thread parenting,
+  Active timers follow with their original deadlines, including firings
+  already due in the current batch. Stop directory watches before moving.
+  Cross-thread parenting,
   moving a child alone and moving a pending deletion are rejected. After
   success, stop accessing the tree on the old thread. Moves inside a queued
   callback defer delivery until that callback returns. Never block that
@@ -68,6 +70,16 @@ return result;
   context, so old handles and objects do not attach to the next run.
 - A successful post means accepted, not guaranteed delivery. Destruction
   cancels outstanding object callbacks. Handle exceptions inside callbacks.
+
+### Results from the worker
+
+`auto result = session->invokeAsync(&MediaSessionWorker::queryStatus);`
+returns a `std::future`. The call is always queued. The future receives the
+return value or the exception thrown by the method. A rejected call, or a
+queued call discarded after receiver destruction, reports
+`std::future_errc::broken_promise` when the task is released. An unstarted
+loop keeps accepted calls pending. Never wait on the receiver thread for
+its own queued work or introduce a cycle between waiting threads.
 
 ### Sending, posting and broadcasting events
 
