@@ -150,6 +150,9 @@ struct parse_result {
 
 class parser {
 public:
+#if __has_include("memory_limits.hpp")
+    scl2::detail::parse_budget budget;
+#endif
     parser(std::string_view text, fidelity f) : m_s(text), m_f(f) {}
 
     parse_result run()
@@ -241,6 +244,9 @@ private:
         const std::size_t s = m_pos;
         ++m_pos;
         while (!eof() && is_name_char(m_s[m_pos])) ++m_pos;
+#if __has_include("memory_limits.hpp")
+        budget.string_bytes(m_pos - s);
+#endif
         return std::string(m_s.substr(s, m_pos - s));
     }
 
@@ -254,8 +260,11 @@ private:
         return sep;
     }
 
-    node parse_element()
+    node parse_element(std::size_t depth = 0)
     {
+#if __has_include("memory_limits.hpp")
+        budget.node(depth);
+#endif
         node n;
         element e;
         const std::size_t start = m_pos;   // '<'
@@ -286,6 +295,9 @@ private:
             if (!is_name_start(c))
                 throw parsing_error("invalid attribute name");
 
+#if __has_include("memory_limits.hpp")
+            budget.node(depth + 1);
+#endif
             attribute a;
             a.lead = ws;
             a.name = read_name();
@@ -302,6 +314,9 @@ private:
             const std::size_t ve = m_s.find(a.quote, m_pos);
             if (ve == std::string_view::npos)
                 throw parsing_error("unterminated attribute value");
+#if __has_include("memory_limits.hpp")
+            budget.string_bytes(ve - vs);
+#endif
             a.raw_value.assign(m_s.substr(vs, ve - vs));
             a.value = decode_entities(a.raw_value);
             m_pos = ve + 1;
@@ -336,6 +351,10 @@ private:
                     while (!eof() && m_s[m_pos] != '<') ++m_pos;
                     const std::string_view raw_text = m_s.substr(ts, m_pos - ts);
 
+#if __has_include("memory_limits.hpp")
+                    budget.string_bytes(raw_text.size());
+                    budget.node(depth + 1);
+#endif
                     node t;
                     text_data td;
                     if (m_f == fidelity::raw) {
@@ -359,6 +378,9 @@ private:
                     if (p == std::string_view::npos)
                         throw parsing_error("unterminated comment");
                     m_pos = p + 3;
+#if __has_include("memory_limits.hpp")
+                    budget.node(depth + 1);
+#endif
                     node c;
                     comment_data cd;
                     cd.raw.assign(m_s.substr(cs, m_pos - cs));
@@ -374,7 +396,10 @@ private:
                         throw parsing_error("unterminated CDATA section");
                     m_pos = p + 3;
                     const std::string_view content = m_s.substr(cs + 9, p - (cs + 9));
-
+#if __has_include("memory_limits.hpp")
+                    budget.string_bytes(content.size());
+                    budget.node(depth + 1);
+#endif
                     node t;
                     text_data td;
                     if (m_f == fidelity::raw) {
@@ -398,6 +423,9 @@ private:
                     if (p == std::string_view::npos)
                         throw parsing_error("unterminated processing instruction");
                     m_pos = p + 2;
+#if __has_include("memory_limits.hpp")
+                    budget.node(depth + 1);
+#endif
                     node x;
                     pi_data pd;
                     pd.raw.assign(m_s.substr(cs, m_pos - cs));
@@ -416,7 +444,7 @@ private:
                     break;
                 }
 
-                e.children.push_back(parse_element());
+                e.children.push_back(parse_element(depth + 1));
             }
         }
 
@@ -489,6 +517,24 @@ document document::parse(std::string text, fidelity f)
     doc.root_ = std::move(r.root);
     return doc;
 }
+
+#if __has_include("memory_limits.hpp")
+document document::parse(const std::string& text, fidelity f, const memory_limits& limits)
+{
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, text.size());
+    parser p(text, f);
+    p.budget.limits = limits;
+    parse_result r = p.run();
+
+    document doc;
+    doc.mode_ = f;
+    doc.prolog_ = std::move(r.prolog);
+    doc.epilog_ = std::move(r.epilog);
+    doc.has_root_ = r.has_root;
+    doc.root_ = std::move(r.root);
+    return doc;
+}
+#endif
 
 std::string document::serialize() const
 {

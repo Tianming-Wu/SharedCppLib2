@@ -142,6 +142,7 @@ enum class xkeydb_error : uint32_t {
     InvalidFormat = 5,
     UnsupportedFormat = 6,
     AlreadyExists = 7,
+    ResourceLimit = 8,
 
     KeyNotFound = 10,
     InvalidKey = 11,
@@ -302,6 +303,10 @@ public:
     bool isUnlocked() const noexcept { return m_unlocked; }
 
     // ── Lifecycle ───────────────────────────────────────────────────
+    using memory_limits_type = memory_limits;
+    /// Applies to future reads, including unlock. Limits file bytes, raw bytes and keys.
+    void set_memory_limits(const memory_limits& limits) noexcept { m_limits = limits; }
+
     /// Loads the data. Calling it again with the same argument does nothing.
     void open(inst_config inst = inst_config::None);
 
@@ -495,6 +500,7 @@ private:
     std::map<scl2::bytearray, scl2::variant> m_data;
 
     /// Algorithms registered by the caller, keyed by the identifier a file records.
+    memory_limits m_limits;
     std::map<uint8_t, compression_provider> m_providers;
 };
 

@@ -21,11 +21,27 @@
       - 谓词逻辑运算（and/or）、text()/last()、命名空间 URI 解析、DTD/实体定义
       - 结构编辑的缩进推断是"局部"的：新节点沿用兄弟缩进，已有节点不会被重新排版
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    XML_STANDARD: XML 1.0
+    FEATURE_SUPPORT: {
+        elements_and_attributes: supported
+        mixed_content: supported
+        comments_processing_instructions_and_cdata: supported
+        character_references: supported (predefined entities and numeric references)
+        namespaces: partial (literal prefixes; namespace URI resolution is unsupported)
+        dtd_validation_and_custom_entities: unsupported
+        original_formatting: preserved in raw mode
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.1.0
     cpp_generation: cxx17 - cxx23
 */
 #pragma once
+
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
 
 #include <cstdint>
 #include <stdexcept>
@@ -287,6 +303,10 @@ public:
 
     /// 解析 XML 文本。fidelity::raw 时保存原文以支持保真序列化。
     static document parse(std::string text, fidelity f = fidelity::raw);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static document parse(const std::string& text, fidelity f, const memory_limits& limits);
+#endif
 
     /// 序列化：未修改的部分逐字节原样输出。
     std::string serialize() const;

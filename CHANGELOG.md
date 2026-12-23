@@ -2,6 +2,41 @@
 
 See [release.md](doc/release.md) for the releasing standards.
 
+## [Unreleased]
+- Integrated [SCL2EventSubsystem](event/README.md) as optional `event/` sources with thread-affine delivery, language notifications and Windows pipe readiness. Build with `SCL2_BUILD_EVENT=ON` or configure `event/` alone. Removed the global `SCL2_EVENT_SUBSYSTEM` variant and `scl2mode.hpp`. Rebuild consumers against the ordinary library.
+- Added overlapping argument groups, handle-based dependencies and conditional rules checked against converted values before assignment.
+- Breaking change in [arguments](doc/arguments.md). Declare parameters before parsing and move `argc, argv` to `parse()`. Typed handles support both external and parser-owned values. Added positional arguments, nested commands, generated help and structured diagnostics.
+- Added opt-in [memory limits](doc/memory_limits.md) for JSON, JSON2, TOML, XML2, PNG, zlib and XKeyDB, plus limits for HTTP servers and delimiter framing. Rebuild consumers because the layout of several classes changed.
+- Fixed repeated JSON2 index sorting during semantic parsing. HTTP now releases incomplete requests on disconnect and retries partial writes.
+- Decode zlib streams incrementally and enforce PNG scanline lengths during inflation. Fixed alignment when switching from fixed to stored blocks. Decoding rejects preset dictionaries and trailing bytes.
+- New: `windigisign` — verify Windows file signatures with `validate_file()` and obtain the trusted primary signer’s SHA-256 public-key fingerprint (DER SubjectPublicKeyInfo) with `verified_publisher()`. Unsigned, untrusted or unreadable files return no fingerprint.
+- Fixed message loss on both ends of Windows named pipes when an immediate read returns ERROR_MORE_DATA for a message larger than the read buffer.
+- Fixed Windows named-pipe listener readiness when a client connects before the overlapped connect begins. A replacement listener that fails to start now reports itself inactive.
+- Added delimiter-based message framing for byte streams. A framer can consume chunks directly or read from a stream such as `serial` through `framing::poll()`. Removed the legacy `pipeline.hpp` command-output splitter.
+- Documented standard support and limitations in the JSON, JSON2, TOML, XML and XML2 headers.
+- Fixed TOML floating-point parsing on Android NDK builds that lack floating-point `std::from_chars`.
+- Documented YAML syntax support and reserved parser flags in `yaml.hpp`. Qualified the return type of `yaml::value::type()` for compiler compatibility.
+- Added `scl2::Direction` for horizontal and vertical axes and the four cardinal directions.
+- Defined the pipe library's variant marker for non-MSVC linkers.
+- Documented the Linux pipeline splitter and its line delimiters.
+- Added an opt-in CTest suite for the library. Configure a standalone build with `-DBUILD_TESTING=ON` to build the tests, then run `ctest`. Tests are disabled by default.
+- New: `barcode` — linear barcode encoders: Code 39, Code 128 and the EAN / UPC family (EAN-13, UPC-A, EAN-8) produce `bitmap_1c` through the same two levels as `qrcode` (`elements()` gives the modules as bar / space runs, `generate()` renders them with a module width, a height and a quiet zone); an element carries a guard flag, so the EAN marker bars are drawn taller than the data bars by `options::guard_extension` — the space the human-readable digits go in. The text itself is left to the caller, since the library has no font renderer.
+- New: `settings` — an application's settings as one object bound to one file: keys are paths (`window/width`), `get<T>()` falls back to a default for a value that is missing or unreadable, and `set_default()` fills a key only when it holds nothing. The file is JSON, TOML, INI or an `xkeydb` database, chosen from its extension; JSON and TOML files keep their own text, so a save changes only what was edited, and `xkeydb` files can be encrypted.
+- New: `serial` — one open serial port as a `scl2::basic_iostream`: line settings, read and write timeouts, modem lines, purge and break, with the Windows COMM API and POSIX termios behind one header that names no platform type.
+- New: `serial::availablePorts()` and `serial::portExists()` — what the system reports, sorted naturally (`COM2` before `COM10`), and a look that does not claim the port.
+- Fixed: `serial` — a read with a zero budget took about 15 ms on a CH340 through Windows, because the driver charges a round trip even for a read that cannot take anything; a read with nothing queued and no budget left now answers at once.
+- New: `settings` stores a registered enumeration by name — a value of a `scl2_strenum` / `scl2_bitstrenum` type is written as `"Automatic"` instead of `3`, so a config file stays readable, while `xkeydb` keeps the number because that file is for the program rather than for a reader. A value the table has no name for stays a number.
+- New: `settings_key::as_strenum<E>()` / `as_bitstrenum<E>()`, and `scl2::strenum_registered` / `scl2::bitstrenum_registered` in `enum` — a settings value is read by the name it holds, by the number behind it, or from numeric text; `as<T>()` and `settings::get<T>()` now read names too, and `as_enum<T>()` covers the enumerations that have no table.
+- Fixed: a UDP socket's `receiveFrom()` without a timeout blocked for ever instead of taking only what had already arrived; zero now polls, and a negative timeout waits without a limit.
+- New: `network::ws::client` — a WebSocket client: opening handshake, text and binary messages, fragmentation and control frames handled inside, and `wss` through any transport that implements the shared stream interface.
+- Fixed: network HTTP and WebSocket reads are bounded, HTTP framing headers are validated without regard to header-name case, and closed TCP clients are reclaimed.
+- Fixed: blank and comment-only YAML lines no longer pop indentation scopes, preserving nested mappings and sequences.
+- Fixed: `pipe` — `permission_preset::SameSID` had no descriptor of its own and fell back to the process default; it now builds a DACL for the current user's SID, and a descriptor that cannot be built makes `start()` fail with the reason kept in `lastError()` instead of using the default.
+- New: `pipe::server::setLocalOnly()` / `localOnly()` — `PIPE_REJECT_REMOTE_CLIENTS` on the first instance and on every instance created for later connections; `lastError()` reports why the last `start()` failed.
+- Changed: the libraries install under `lib/scl2`, so one prefix keeps a directory per project; the package files stay in `lib/cmake/SharedCppLib2` and the exported targets follow the new location.
+- New: `SCL2_EVENT_SUBSYSTEM`, a CMake option that builds a second variant of the same sources for SCL2EventSubsystem — it installs to `lib/event` and exports as `scl2eventScl2Targets`, and `scl2mode.hpp` makes the two variants refuse to link together.
+- Fixed: `ini` — `getValueAsApiType()` and `setValue()` for a type with generic serialization did not compile.
+
 ### v3.9.1
 - New: `variant::make_array()` and `variant::make_object()` — a default `variant` is null, so an empty array or object could only be written by naming the container type. Both also take an initializer list to fill what they make, and a repeated key keeps its last value.
 - Changed: `logh` is header-only — the header can be included wherever a log call is written, and `LOGH_IMPLEMENTATION` in exactly one source file is gone.

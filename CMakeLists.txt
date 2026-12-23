@@ -18,7 +18,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # 安装路径配置  
 include(GNUInstallDirs)
-set(INSTALL_LIBDIR ${CMAKE_INSTALL_LIBDIR})
+
+option(SCL2_BUILD_EVENT "Build and install the optional event subsystem" OFF)
+set(INSTALL_LIBDIR ${CMAKE_INSTALL_LIBDIR}/scl2)
+set(SCL2_EXPORT_SET SharedCppLib2Targets)
+set(SCL2_EXPORT_FILE SharedCppLib2Targets.cmake)
+set(SCL2_EXPORT_NAMESPACE SharedCppLib2::)
+set(SCL2_EXPORT_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SharedCppLib2)
+
 set(INSTALL_INCLUDEDIR ${CMAKE_INSTALL_INCLUDEDIR}/SharedCppLib2)
 
 # 防止编码报错
@@ -48,11 +55,12 @@ add_library(api INTERFACE include/api.hpp)
 
 # Header-only modules (INTERFACE targets)
 set(INTERFACE_TARGET_LIST
-    hmac compression logh rerr bits cache exexception engineering multindex percentage RAII singleinst
+    memory_limits hmac compression logh rerr bits cache exexception engineering multindex percentage RAII singleinst
     structural_binding typemask orderedmap undostack
     network base64 unixsocket
 )
 
+add_library(memory_limits INTERFACE include/memory_limits.hpp include/limited_read.hpp)
 add_library(hmac INTERFACE include/hmac.hpp)
 add_library(compression INTERFACE include/compression.hpp)
 add_library(logh INTERFACE include/logh.hpp)
@@ -134,10 +142,15 @@ add_library(toml STATIC src/toml.cpp)
 # （include/orderedmap.hpp 出现在 toml.hpp 里，消费方需要它的 include 目录）。
 # basic 那一条是 foreach 顺手带上的，toml 自身并不调用 basic。
 target_link_libraries(toml PUBLIC orderedmap)
+# settings 是一个设置对象，底下是 json2 / toml / ini / xkeydb 四种存储，所以这四条都是公开依赖。
+add_library(settings STATIC src/settings.cpp)
+target_link_libraries(settings PUBLIC json2 toml ini xkeydb)
 add_library(i18n STATIC src/i18n.cpp)
 add_library(yaml STATIC src/yaml.cpp)
 add_library(bitmap STATIC src/bitmap.cpp)
 add_library(qrcode STATIC src/qrcode.cpp)
+# barcode 只产出 1-bit 矩阵，和其它码制模块一样画在 bitmap 上
+add_library(barcode STATIC src/barcode.cpp)
 # png 依赖 bitmap（像素容器）、zlib（IDAT 就是 zlib 流）、crc32（块校验）
 add_library(png STATIC src/png.cpp)
 
@@ -173,6 +186,15 @@ add_library(pipe STATIC src/pipe.cpp)
 target_link_libraries(pipe PUBLIC basic)
 target_link_libraries(pipe PRIVATE platform)
 
+# serial 是串口：Windows 走 COMM API，POSIX 走 termios。头文件和 process 一样不引入平台头
+# （句柄以 std::intptr_t 传递），平台差异全在 serial.cpp。Windows 上的端口枚举读注册表，
+# 所以还要 advapi32。
+add_library(serial STATIC src/serial.cpp)
+target_link_libraries(serial PUBLIC basic PRIVATE platform)
+if(WIN32)
+    target_link_libraries(serial PRIVATE advapi32)
+endif()
+
 add_library(network_core STATIC src/network.cpp)
 add_library(network_dns STATIC src/dns.cpp)
 add_library(network_tcp STATIC src/tcpclient.cpp src/tcpserver.cpp)
@@ -194,10 +216,15 @@ target_link_libraries(network_http PUBLIC basic network_core network_tcp)
 add_library(network_io STATIC src/network_io.cpp)
 target_link_libraries(network_io PUBLIC network_http network_tcp uri fileio basic)
 
+# WebSocket 协议层：只依赖 transport_interface（basic）与握手用的 sha1；
+# 因此同一份实现既能跑在 tcp::client 上，也能跑在 SCL2Ext 的 TLS transport 上。
+add_library(network_ws STATIC src/wsclient.cpp)
+target_link_libraries(network_ws PUBLIC basic PRIVATE sha1 network_tcp)
+
 # Aggregate target — link this to get all network functionality
 add_library(network INTERFACE)
 target_link_libraries(network INTERFACE
-    network_core network_dns network_tcp network_udp network_http network_io
+    network_core network_dns network_tcp network_udp network_http network_io network_ws
 )
 
 # 禁用 MSVC 的显式模板实例化警告
@@ -225,15 +252,17 @@ target_link_libraries(network_tcp PUBLIC basic network_core network_dns)
 # basic 库依赖关系
 foreach(target
     regexfilter logc sha256 sha512 sha1 crc32 arguments ini abstract
-    xml keydb perm condition datauri json toml i18n yaml aes
+    xml keydb perm condition datauri json toml i18n yaml aes settings
     fileio file resourced uri zlib
-    bitmap qrcode png xkeydb
+    bitmap qrcode barcode png xkeydb
 )
     target_link_libraries(${target} PUBLIC basic)
 endforeach()
 
 # qrcode 依赖 bitmap（调用 bitmap<bool> 的成员实现）
 target_link_libraries(qrcode PUBLIC bitmap)
+# barcode 同理：产出的就是 bitmap_1c
+target_link_libraries(barcode PUBLIC bitmap)
 
 # png 在 bitmap 上工作，并且自己调 zlib / crc32
 target_link_libraries(png PUBLIC bitmap zlib crc32)
@@ -267,15 +296,21 @@ target_compile_definitions(json PUBLIC
 set(TARGET_LIST
     sha256 sha512 sha1 crc32 basic indexer regexfilter
     logt logc platform perm process arguments ini abstract xml xml2 json2 encoding debug
-    console aes keydb types condition filesystem datauri json toml i18n yaml
-    fileio file resourced uri pipe
-    network_core network_dns network_tcp network_udp network_http network_io
-    bitmap qrcode zlib png xkeydb
+    console aes keydb types condition filesystem datauri json toml i18n yaml settings
+    fileio file resourced uri pipe serial
+    network_core network_dns network_tcp network_udp network_http network_io network_ws
+    bitmap qrcode barcode zlib png xkeydb
 )
 
 # 安装目标
+if(WIN32)
+    add_library(windigisign STATIC src/windigisign.cpp)
+    target_link_libraries(windigisign PUBLIC basic platform PRIVATE wintrust crypt32)
+    list(APPEND TARGET_LIST windigisign)
+endif()
+
 install(TARGETS ${TARGET_LIST}
-    EXPORT SharedCppLib2Targets
+    EXPORT ${SCL2_EXPORT_SET}
     ARCHIVE DESTINATION ${INSTALL_LIBDIR}
     LIBRARY DESTINATION ${INSTALL_LIBDIR}
     RUNTIME DESTINATION ${INSTALL_BINDIR}
@@ -314,7 +349,7 @@ foreach(target_name api ${INTERFACE_TARGET_LIST})
 endforeach()
 
 install(TARGETS api ${INTERFACE_TARGET_LIST}
-    EXPORT SharedCppLib2Targets
+    EXPORT ${SCL2_EXPORT_SET}
     INCLUDES DESTINATION ${INSTALL_INCLUDEDIR}
 )
 
@@ -332,10 +367,10 @@ install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/SharedCppLib2/
 )
 
 # 安装导出文件
-install(EXPORT SharedCppLib2Targets
-    FILE SharedCppLib2Targets.cmake
-    NAMESPACE SharedCppLib2::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SharedCppLib2
+install(EXPORT ${SCL2_EXPORT_SET}
+    FILE ${SCL2_EXPORT_FILE}
+    NAMESPACE ${SCL2_EXPORT_NAMESPACE}
+    DESTINATION ${SCL2_EXPORT_DESTINATION}
 )
 
 # 生成配置文件
@@ -386,3 +421,22 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/SharedCppLib2ConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SharedCppLib2
 )
+
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    option(BUILD_TESTING "Build SharedCppLib2 tests" OFF)
+    if(BUILD_TESTING)
+        enable_testing()
+        add_subdirectory(test)
+    endif()
+endif()
+
+if(SCL2_BUILD_EVENT)
+    set(SCL2EVENT_INTEGRATED ON)
+    option(SCL2EVENT_BUILD_TESTS "Build event subsystem tests" ${BUILD_TESTING})
+    if(SCL2EVENT_BUILD_TESTS)
+        enable_testing()
+    endif()
+    add_subdirectory(event)
+    unset(SCL2EVENT_INTEGRATED)
+endif()

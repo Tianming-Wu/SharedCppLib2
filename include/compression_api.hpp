@@ -1,5 +1,7 @@
 #pragma once
+#include "memory_limits.hpp"
 #include "apibase.hpp"
+#include "bytearray.hpp"
 #include <istream>
 #include <ostream>
 
@@ -94,6 +96,24 @@ scl2::bytearray decompress(const scl2::bytearray& data) {
     }
 }
 
+template<class T>
+concept has_static_limited_decompression =
+    requires(const bytearray& data, const memory_limits& limits) {
+        { T::decompress(data, limits) } -> std::same_as<bytearray>;
+    };
+
+template<class T>
+concept has_limited_decompression = has_static_limited_decompression<T> ||
+    requires(const bytearray& data, const memory_limits& limits) {
+        { T().decompress(data, limits) } -> std::same_as<bytearray>;
+    };
+
+template<has_limited_decompression T>
+bytearray decompress(const bytearray& data, const memory_limits& limits) {
+    if constexpr (has_static_limited_decompression<T>) return T::decompress(data, limits);
+    else return T().decompress(data, limits);
+}
+
 #define scl2_check_compression_support(T) static_assert(::scl2::has_compression_support<T>, "Type " #T " does not support compression");
 #define scl2_check_decompression_support(T) static_assert(::scl2::has_decompression_support<T>, "Type " #T " does not support decompression");
 
@@ -155,17 +175,19 @@ void streamed_compress(std::istream& input, std::ostream& output) {
                      static_cast<std::streamsize>(last.size()));
 }
 
-template<typename T>
-requires has_streamed_decompression<T>
-void streamed_decompress(std::istream& input, std::ostream& output) {
-    constexpr size_t bufsz = generic_buffer_size<T>();
-    typename T::stream_type codec(codec_dir::Decompress);
-    scl2::bytearray buffer(bufsz);
+template<class T>
+concept has_limited_streamed_decompression = has_streamed_decompression<T> &&
+    std::constructible_from<typename T::stream_type, codec_dir, const memory_limits&>;
 
+namespace detail {
+template<class T>
+void decode_stream(std::istream& input, std::ostream& output, typename T::stream_type& codec) {
+    constexpr size_t bufsz = generic_buffer_size<T>();
+    bytearray buffer(bufsz);
     while (input) {
         buffer.resize(bufsz);
-        input.read(reinterpret_cast<char*>(buffer.data()),
-                   static_cast<std::streamsize>(bufsz));
+        input.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(bufsz));
+        if (!input.gcount()) break;
         buffer.resize(static_cast<size_t>(input.gcount()));
         auto out = codec.update(buffer);
         if (!out.empty())
@@ -176,6 +198,19 @@ void streamed_decompress(std::istream& input, std::ostream& output) {
     if (!last.empty())
         output.write(reinterpret_cast<const char*>(last.data()),
                      static_cast<std::streamsize>(last.size()));
+}
+} // namespace detail
+
+template<has_streamed_decompression T>
+void streamed_decompress(std::istream& input, std::ostream& output) {
+    typename T::stream_type codec(codec_dir::Decompress);
+    detail::decode_stream<T>(input, output, codec);
+}
+
+template<has_limited_streamed_decompression T>
+void streamed_decompress(std::istream& input, std::ostream& output, const memory_limits& limits) {
+    typename T::stream_type codec(codec_dir::Decompress, limits);
+    detail::decode_stream<T>(input, output, codec);
 }
 
 } // namespace scl2

@@ -6,6 +6,8 @@ Other languages: [English](README.md)
 
 **项目页面**: [GitHub 仓库](https://github.com/Tianming-Wu/SharedCppLib2)
 
+[事件子系统](event/README.md) 默认关闭。使用 `-DSCL2_BUILD_EVENT=ON` 随库构建，或执行 `cmake -S event -B build/event-only` 独立构建。
+
 > [!NOTE]
 > 这个库是我许多项目的依赖项。您需要先安装此库才能使用那些项目，或者利用[自动依赖获取](doc/zh_CN/cmake/_autofetch.md)功能。
 
@@ -51,15 +53,19 @@ Other languages: [English](README.md)
 - **[`json`](doc/zh_CN/json.md)** - JSON 解析、操作和序列化（早期开发）
 - **[`yaml`](doc/zh_CN/yaml.md)** - YAML 1.2 解析器，支持流式读取（早期开发）
 - **[`toml`](doc/zh_CN/toml.md)** - TOML 解析与序列化（早期开发）
+- **[`memory_limits`](doc/zh_CN/memory_limits.md)** - 可选的解析、解压和网络缓冲限制
 - **[`json2`](doc/zh_CN/json2.md)** - 无损 JSON：保留原文，改过之后写回去只有改动处不同（早期开发）
+- **[`settings`](doc/zh_CN/settings.md)** - 绑定到一个文件的设置对象：嵌套键、带类型的读取，JSON / TOML / INI / xkeydb 共用一个接口
 - **[`encoding`](doc/zh_CN/encoding.md)** - 编码边界：内部一律 UTF-8，只在边界上转换（路径、代码页、BOM、控制台）
 - **[`resourced`](doc/zh_CN/resourced.md)** - 具名资源与分层来源（二进制里的块、包文件、裸文件目录），对已在内存中的块零拷贝取用，Windows 上把字节直接变成窗口图标
 - **`platform`** - 跨平台工具和抽象层
 - **[`process`](doc/zh_CN/process.md)** - 子进程管理与管道标准流读写（参考 QProcess）
 - **[`unixsocket`](doc/zh_CN/unixsocket.md)** - 本地（AF_UNIX）套接字，仅限 POSIX
 - **[`pipe`](doc/zh_CN/pipe.md)** - 命名管道：一个服务端、多个客户端，仅限 Windows
+- **[`serial`](doc/zh_CN/serial.md)** - 串口作为一条流：线路参数、超时、调制解调器线，Windows 与 POSIX
 - **`xml`** - XML 解析和序列化库（开发中）（警告：虽然模块基本功能正常，但某些函数尚不安全，可能导致崩溃。）
 - **[`bitmap`](doc/zh_CN/bitmap.md)** - 像素位图容器与绘制支持（BMP 读写）
+- **[`barcode`](doc/zh_CN/barcode.md)** - 一维条码编码器（Code 39、Code 128、EAN-13 / UPC-A / EAN-8，含护线）
 - **[`qrcode`](doc/zh_CN/qrcode.md)** - 二维码编码器（Reed-Solomon 纠错）
 - **[`png`](doc/zh_CN/png.md)** - PNG 图像编解码器（解码 + 编码），工作在 `bitmap<rgba8>` 上
 - **[`xkeydb`](doc/zh_CN/xkeydb.md)** - 绑定文件的键值数据库（值用 `variant`，可选压缩、校验与加密）
@@ -108,7 +114,7 @@ find_package(SharedCppLib2 REQUIRED)
 target_link_libraries(您的目标 SharedCppLib2::basic)
 ```
 
-**可用目标：** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `xml2`, `json2`, `encoding`, `resourced`
+**可用目标：** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `memory_limits`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
 
 上述列表可能不完整，以顶部列表为准。
 

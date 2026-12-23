@@ -29,12 +29,27 @@
       - path queries / JSON Pointer, reformatting (indentation inference), a pretty printer
         beyond what the source already had, and the bytearray dump/load integration.
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    JSON_STANDARD: RFC 8259
+    FEATURE_SUPPORT: {
+        value_types: supported (including scalar roots)
+        unicode_escapes: supported (including surrogate pairs)
+        trailing_commas_and_trailing_text: rejected
+        duplicate_object_keys: preserved in raw mode, first value retained in semantic mode
+        comments: unsupported
+        original_formatting: preserved in raw mode
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.1.0
     cpp_generation: cxx17 - cxx23
 */
 
 #pragma once
+
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -411,10 +426,17 @@ public:
     /// back unchanged.
     /// @throws parsing_error when the text is not valid JSON, with the offset in the message.
     static document parse(std::string text, fidelity f = fidelity::raw);
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static document parse(const std::string& text, fidelity f, const memory_limits& limits);
+#endif
 
     /// Read a file and parse it. The bytes are used as they are; no BOM handling beyond
     /// keeping it in the prolog.
     /// @throws std::runtime_error when the file cannot be read.
+#if __has_include("limited_read.hpp")
+    static document from_file(const std::filesystem::path& path, fidelity f, const memory_limits& limits);
+#endif
     static document from_file(const std::filesystem::path& path, fidelity f = fidelity::raw);
 
     /// Serialize the document.

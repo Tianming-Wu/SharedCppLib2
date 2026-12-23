@@ -1,6 +1,10 @@
 #include "json2.hpp"
+#if __has_include("limited_read.hpp")
+#include "limited_read.hpp"
+#endif
 
 #include <algorithm>
+#include <set>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -182,6 +186,9 @@ constexpr std::size_t max_depth = 256;
 
 class parser {
 public:
+#if __has_include("memory_limits.hpp")
+    scl2::detail::parse_budget budget;
+#endif
     parser(const std::string& text, fidelity mode) : src_(text), mode_(mode) {}
 
     void run(document& doc);
@@ -259,6 +266,9 @@ std::string parser::parse_string_token()
         const unsigned char c = static_cast<unsigned char>(src_[pos_]);
 
         if (c == '"') { ++pos_; return out; }
+#if __has_include("memory_limits.hpp")
+        budget.string_bytes(out.size(), 1);
+#endif
 
         if (c == '\\') {
             ++pos_;
@@ -287,6 +297,9 @@ std::string parser::parse_string_token()
                         pos_ = save; // not a pair after all; keep it as it was
                     }
                 }
+#if __has_include("memory_limits.hpp")
+                budget.string_bytes(out.size(), code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4);
+#endif
                 append_utf8(out, code);
                 break;
             }
@@ -407,6 +420,7 @@ value parser::parse_object(std::size_t depth)
 
     value v = value::make_object();
     object_body& body = v.as_object_body();
+    std::set<std::string> seen;
 
     for (;;) {
         const std::size_t lead_start = pos_;
@@ -445,13 +459,16 @@ value parser::parse_object(std::size_t depth)
         // In semantic mode the first member with a key wins, which is what std::map::insert
         // does in the json module. In raw mode every member is kept: a faithful round trip
         // cannot drop what the file contains.
-        if (mode_ == fidelity::semantic && body.find(m.key) != nullptr) continue;
+        if (mode_ == fidelity::semantic && !seen.insert(m.key).second) continue;
         body.members().push_back(std::move(m));
     }
 }
 
 value parser::parse_value(std::size_t depth)
 {
+#if __has_include("memory_limits.hpp")
+    budget.node(depth);
+#endif
     if (depth > max_depth) fail("nesting is too deep");
     if (at_end()) fail("unexpected end of input");
 
@@ -994,6 +1011,28 @@ document document::parse(std::string text, fidelity f)
 
     return doc;
 }
+
+#if __has_include("memory_limits.hpp")
+document document::parse(const std::string& text, fidelity f, const memory_limits& limits)
+{
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, text.size());
+    document doc;
+    doc.mode_ = f;
+
+    parser p(text, f);
+    p.budget.limits = limits;
+    p.run(doc);
+
+    return doc;
+}
+#endif
+
+#if __has_include("limited_read.hpp")
+document document::from_file(const std::filesystem::path& path, fidelity f, const memory_limits& limits)
+{
+    return parse(scl2::detail::read_limited_text(path, limits), f, limits);
+}
+#endif
 
 document document::from_file(const std::filesystem::path& path, fidelity f)
 {

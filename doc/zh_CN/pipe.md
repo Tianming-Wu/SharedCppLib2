@@ -2,7 +2,7 @@
 
 + Name: pipe
 + Namespace: `scl2::pipe`
-+ 文档版本: `1.2.0`
++ 文档版本: `1.3.0`
 
 ## CMake Info
 
@@ -132,12 +132,14 @@ client.close();
 | `waitForNextConnection(timeout = 5s)` | 等到有为止 |
 | `setBufferSize(size)` / `bufferSize()` | 每连接的 I/O 缓冲，默认 4 KiB |
 | `setPermissions(p)` / `getPermissions()` | 新连接以哪个安全描述符创建 |
+| `setLocalOnly(local)` / `localOnly()` | 是否拒绝来自其他机器的客户端，对该名字的每个实例都生效。默认关闭 |
+| `lastError()` | 上一次 `start()` 返回 `false` 的原因，用系统自己的话说；成功启动后为空 |
 | `setPipeMode(m)` / `getPipeMode()` | 管道传输什么：新客户端会探测到的值 |
 | `setClientLimit(n)` / `clientLimit()` | 同时允许多少个客户端连接 |
 | `maximumClientLimit` | 254，`setClientLimit()` 能接受的最大值 |
 
-`setBufferSize()`、`setPermissions()`、`setPipeMode()`、`setClientLimit()` 在服务端处于活动
-状态时会抛出 `std::runtime_error`：这些值在创建管道时就定下了，只能在 `start()` 之前设置。
+`setBufferSize()`、`setPermissions()`、`setLocalOnly()`、`setPipeMode()`、`setClientLimit()` 在
+服务端处于活动状态时会抛出 `std::runtime_error`：这些值在创建管道时就定下了，只能在 `start()` 之前设置。
 
 ### server_client
 
@@ -196,8 +198,12 @@ client.close();
 | `None` | 不给显式描述符 |
 | `Default` | 与 `None` 相同：交给 Windows 为进程设定的默认描述符，通常意味着管理员 |
 | `Everyone` | 任何能到达这个名字的进程 |
-| `SameSID` | 服务端运行所处的用户 |
+| `SameSID` | 服务端运行所处的用户，在该用户的 SID 上建 DACL：该用户的每个进程，别的都不行 |
 | `Administrators` | 仅管理员与 LocalSystem，用 `D:(A;;GA;;;BA)(A;;GA;;;SY)`。用于普通通道所服务的那些进程不该够得着的特权通道 |
+
+指名了受托者的预设会为这个名字的每个实例都建同样的 DACL，也包括为后续连接创建的那些。
+描述符建不出来时，`start()` 返回 `false`，而不是用进程默认描述符把管道建出来，
+失败在哪一步由 `lastError()` 说明。
 
 ## 一个名字只允许一个服务端
 
@@ -321,6 +327,14 @@ cancel 是粘性的：连接会一直处于已取消状态，直到 `reset()`。
 > [!NOTE]
 > **名字是全机器可见的，不是按用户隔离的。** 两个进程只有在名字完全一致时才能碰头；服务端
 > 的身份不构成名字的一部分。谁可以连接由 `permissions` 决定。
+
+> [!NOTE]
+> **`SameSID` 指名的是用户，不是一次登录会话。** 同一用户在另一个会话里的进程一样能进来。
+> 要把管道限在单个会话里，需要的是 logon SID，现有预设都不建它。
+
+> [!NOTE]
+> **`setLocalOnly(true)` 管的是网络这一侧。** 它让内核拒绝通过 SMB 到达这个名字的客户端
+> （`PIPE_REJECT_REMOTE_CLIENTS`），对本机进程没有任何影响：本机谁可以连接仍由 DACL 决定。
 
 ## 相关模块
 

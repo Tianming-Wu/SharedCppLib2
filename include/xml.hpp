@@ -27,12 +27,25 @@
     Not yet supported:
     - DTD parsing/validation
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    XML_STANDARD: XML 1.0 (Fifth Edition)
+    FEATURE_SUPPORT: {
+        elements_and_attributes: supported
+        comments_and_processing_instructions: supported
+        cdata: supported
+        character_references: supported (predefined entities and numeric references)
+        namespaces: supported (qualified names and xmlns declarations)
+        doctype: preserved as text
+        dtd_validation_and_custom_entities: unsupported
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.2.1
     cpp_generation: cxx23
 */
 #pragma once
 
+#include <version>
 #include <string>
 #include <string_view>
 #include <cstdint>

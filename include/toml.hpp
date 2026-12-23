@@ -33,6 +33,18 @@
     remembers the order of the file is what a round trip needs. That makes this module standalone
     but for `ordered_map`.
 
+    [SCL_MODULE_STANDARD_SUPPORT]
+    TOML_STANDARD: TOML 1.0
+    FEATURE_SUPPORT: {
+        strings: supported (basic, literal and multiline)
+        numbers_and_booleans: supported (int64, double including inf and nan, bool)
+        date_and_time: partial (stored as source text, without calendar validation)
+        arrays_and_tables: supported (including dotted keys and arrays of tables)
+        original_formatting: preserved for unmodified source regions
+        multiline_inline_tables: extension
+        strict_validation: partial (including permissive numeric and inline-table syntax)
+    }
+
     [SCL_STANDALONE_MODULE]
     version: 0.3.0
     cpp_generation: cxx17 - cxx23
@@ -40,6 +52,10 @@
 */
 
 #pragma once
+
+#if __has_include("memory_limits.hpp")
+#include "memory_limits.hpp"
+#endif
 
 #include "orderedmap.hpp"
 
@@ -310,6 +326,13 @@ public:
     /// @param str The document text (UTF-8; a leading byte order mark is accepted).
     /// @param f How much of the source text to keep. `fidelity::raw` by default.
     /// @throw std::runtime_error on syntax errors.
+#if __has_include("memory_limits.hpp")
+    using memory_limits_type = memory_limits;
+    static toml fromString(const std::string& str, fidelity f, const memory_limits& limits);
+#endif
+#if __has_include("limited_read.hpp")
+    static toml fromFile(const std::filesystem::path& path, fidelity f, const memory_limits& limits);
+#endif
     static toml fromString(const std::string& str, fidelity f = fidelity::raw);
 
     /// @brief Parse a TOML document from a file (UTF-8).

@@ -70,4 +70,21 @@ enum class Stretch : uint8_t {
     Tile = 4,
 };
 
+
+/*
+    Since it shouldn't be the case that you need horizontal/vertical
+    and up/down/left/right at the same time, this enum includes both
+    and you may interpret them as needed.
+*/
+enum class Direction : uint8_t {
+    Horizontal = 0,
+    Vertical = 1,
+
+    Up = 0,
+    Down = 1,
+    Left = 2,
+    Right = 3
+};
+
+
 } // namespace scl2

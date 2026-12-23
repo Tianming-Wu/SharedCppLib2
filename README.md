@@ -6,6 +6,8 @@ Other languages: [中文](README-zh_CN.md)
 
 **Project Page**: [GitHub Repository](https://github.com/Tianming-Wu/SharedCppLib2)
 
+The [event subsystem](event/README.md) is optional. Enable it with `-DSCL2_BUILD_EVENT=ON` or build it independently with `cmake -S event -B build/event-only`.
+
 > [!NOTE]
 > This library is a dependency for many of my projects. You need to install it first to use those projects, or utilize [automatic dependency fetching](doc/cmake/autofetch.md).
 
@@ -52,15 +54,19 @@ I still tried to make the API design as good (friendly, easy-to-use) as possible
 - **[`json`](doc/json.md)** - JSON parsing, manipulation and serialization (early development)
 - **[`yaml`](doc/yaml.md)** - YAML 1.2 parser with streaming support (early development)
 - **[`toml`](doc/toml.md)** - TOML parser and serializer (early development)
+- **[`memory_limits`](doc/memory_limits.md)** - Optional limits for parsing, decompression and network buffering
 - **[`json2`](doc/json2.md)** - Lossless JSON: the source text is kept, so an edited file writes back unchanged (early development)
+- **[`settings`](doc/settings.md)** - An application's settings bound to one file: nested keys, typed getters, JSON / TOML / INI / xkeydb behind one object
 - **[`encoding`](doc/encoding.md)** - The encoding boundary: UTF-8 inside, conversion at the edges (paths, code pages, byte order marks, the console)
 - **[`resourced`](doc/resourced.md)** - Named resources resolved through layered sources (a blob in the binary, a pack file, a directory of loose files), zero-copy views over a blob already in memory, and bytes into window icons on Windows
 - **`platform`** - Cross-platform utilities and abstractions
 - **[`process`](doc/process.md)** - Child process management with pipe-based stdio (QProcess-inspired)
 - **[`unixsocket`](doc/unixsocket.md)** - Local (AF_UNIX) sockets, POSIX only
 - **[`pipe`](doc/pipe.md)** - Named pipes: one server, many clients, Windows only
+- **[`serial`](doc/serial.md)** - Serial ports as a stream: line settings, timeouts, modem lines, Windows and POSIX
 - **`xml`** - XML parsing and serialization library (in development) (Warning: Though the module is basically functional, some functions are yet unsafe and cause crashes.)
 - **[`bitmap`](doc/bitmap.md)** - Pixel bitmap container with drawing support (BMP I/O)
+- **[`barcode`](doc/barcode.md)** - Linear barcode encoders (Code 39, Code 128, EAN-13 / UPC-A / EAN-8 with guard bars)
 - **[`qrcode`](doc/qrcode.md)** - QR Code encoder (Reed-Solomon error correction)
 - **[`png`](doc/png.md)** - PNG image codec (decode + encode) working on `bitmap<rgba8>`
 - **[`xkeydb`](doc/xkeydb.md)** - File-backed key-value database (`variant` values, optional compression, integrity check and encryption)
@@ -106,7 +112,7 @@ find_package(SharedCppLib2 REQUIRED)
 target_link_libraries(your_target SharedCppLib2::basic)
 ```
 
-**Available targets:** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `orderedmap`, `xml2`, `json2`, `encoding`, `resourced`
+**Available targets:** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `memory_limits`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `orderedmap`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
 
 ### 4. Code Example
 ```cpp

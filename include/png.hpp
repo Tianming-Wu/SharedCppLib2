@@ -45,6 +45,7 @@
 */
 
 #pragma once
+#include "memory_limits.hpp"
 
 #include <cstdint>
 #include <string>
@@ -127,6 +128,10 @@ public:
     ///         unsupported feature.
     static png decode(const scl2::bytearray& data);
 
+    using memory_limits_type = memory_limits;
+    static png decode(const bytearray& data, const memory_limits& limits);
+    static png load(const bytearray& data, const memory_limits& limits) { return decode(data, limits); }
+
     /// @brief Alias of decode(), following the library's `load()` naming.
     static png load(const scl2::bytearray& data) { return decode(data); }
 
@@ -134,7 +139,8 @@ public:
 
     /// @brief Encode this image into a PNG stream.
     /// @throws std::runtime_error if the requested format cannot represent it.
-    scl2::bytearray encode(const options& opt = {}) const;
+    scl2::bytearray encode(const options& opt) const;
+    scl2::bytearray encode() const { return encode(options{}); }
 
     /// @brief Alias of encode(), following the library's `dump()` naming.
     scl2::bytearray dump() const { return encode(); }

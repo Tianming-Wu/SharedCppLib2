@@ -1,4 +1,7 @@
 #include "toml.hpp"
+#if __has_include("limited_read.hpp")
+#include "limited_read.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -7,6 +10,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#ifdef __ANDROID__
+#include <sstream>
+#include <locale>
+#endif
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -320,10 +327,16 @@ namespace scl2::parser_impl {
 
 class parser {
 public:
+#if __has_include("memory_limits.hpp")
+    detail::parse_budget budget;
+#endif
     parser(std::string input, fidelity f) : src(std::move(input)), mode(f) {}
 
     toml parse()
     {
+#if __has_include("memory_limits.hpp")
+        budget.node(0);
+#endif
         toml doc;
         doc.m_fidelity = mode;
 
@@ -432,6 +445,9 @@ private:
             else break;
         }
         if (pos == start) throw error("expected key");
+#if __has_include("memory_limits.hpp")
+        budget.string_bytes(pos - start);
+#endif
         return src.substr(start, pos - start);
     }
 
@@ -442,6 +458,9 @@ private:
         keys.push_back(parseKey());
         skipWs();
         while (!atEnd() && src[pos] == '.') {
+#if __has_include("memory_limits.hpp")
+            check_limit(limit_kind::depth, budget.limits.max_depth, budget.depth, keys.size() + 1);
+#endif
             ++pos;
             keys.push_back(parseKey());
             skipWs();
@@ -454,12 +473,21 @@ private:
     // its last element; a segment that is missing becomes a table that exists only as the prefix of
     // this key path, which is what keeps `a.b = 1` writing back as a single line.
     toml_table& descend(toml_table& root, std::vector<std::string>::const_iterator begin,
-                        std::vector<std::string>::const_iterator end)
+                        std::vector<std::string>::const_iterator end, bool header = false)
     {
         toml_table* t = &root;
         for (auto it = begin; it != end; ++it) {
+#if __has_include("memory_limits.hpp")
+            if (budget.limits.max_nodes != memory_limits::unlimited && !t->count(*it)) budget.node(0);
+#endif
             toml_value& slot = (*t)[*it];
             if (slot.is_array() && !slot.as_array().empty() && slot.as_array().back().is_table()) {
+#if __has_include("memory_limits.hpp")
+                if (header) {
+                    check_limit(limit_kind::depth, budget.limits.max_depth, budget.depth, 1);
+                    ++budget.depth;
+                }
+#endif
                 t = &slot.as_array().back().as_table();
             } else if (slot.is_table()) {
                 t = &slot.as_table();
@@ -502,7 +530,14 @@ private:
         const size_t line_start = pos;
         const bool is_arr = (pos + 1 < src.size() && src[pos + 1] == '[');
         pos += is_arr ? 2 : 1;
+#if __has_include("memory_limits.hpp")
+        budget.depth = 0;
+#endif
         const std::vector<std::string> path = parseKeyPath();
+#if __has_include("memory_limits.hpp")
+        budget.depth = path.size() + (is_arr ? 1 : 0);
+        check_limit(limit_kind::depth, budget.limits.max_depth, budget.depth);
+#endif
         expect(']');
         if (is_arr) expect(']');
         size_t probe = pos;
@@ -513,8 +548,11 @@ private:
         const std::string header = src.substr(line_start, pos - line_start);
         if (path.empty()) throw error("empty table header");
 
-        toml_table& parent = descend(doc.table(), path.begin(), path.end() - 1);
+        toml_table& parent = descend(doc.table(), path.begin(), path.end() - 1, true);
         const std::string& name = path.back();
+#if __has_include("memory_limits.hpp")
+        budget.node(budget.depth, (parent.count(name) ? 0 : 1) + (is_arr ? 1 : 0));
+#endif
         toml_value& entry = parent[name];
 
         if (is_arr) {
@@ -580,6 +618,9 @@ private:
         skipWs();
         const std::string separator = src.substr(sep_start, pos - sep_start);
 
+#if __has_include("memory_limits.hpp")
+        detail::parse_budget::scope level(budget, keys.size());
+#endif
         toml_value value = parseValue();
         // The text up to the line ending — the comment included, and the spaces in front of it —
         // belongs to the member, so look ahead without consuming anything.
@@ -607,6 +648,9 @@ private:
     // ---- values ----
     toml_value parseValue()
     {
+#if __has_include("memory_limits.hpp")
+        budget.node(budget.depth);
+#endif
         skipWs();
         if (atEnd()) throw error("expected value");
         const size_t start = pos;
@@ -704,8 +748,17 @@ private:
         tok.erase(std::remove(tok.begin(), tok.end(), '_'), tok.end());
         if (has_dot || has_exp) {
             double d = 0;
+#ifdef __ANDROID__
+            // NDK libc++ does not yet provide floating-point from_chars.
+            // A classic-locale stream retains TOML's dot regardless of device locale.
+            std::istringstream input(tok);
+            input.imbue(std::locale::classic());
+            input >> std::noskipws >> d;
+            if (input.fail() || !input.eof()) throw error("invalid float");
+#else
             const auto [p, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), d);
             if (ec != std::errc()) throw error("invalid float");
+#endif
             return toml_value(d);
         }
         long long i = 0;
@@ -809,9 +862,15 @@ private:
                     size_t extra = 0;
                     while (pos + 3 + extra < src.size() && src[pos + 3 + extra] == q) ++extra;
                     pos += 3 + extra;
+#if __has_include("memory_limits.hpp")
+                    budget.string_bytes(decoded.size(), extra);
+#endif
                     decoded.append(extra, q);
                     return toml_value(q == '"' ? decodeEscapes(decoded) : decoded);
                 }
+#if __has_include("memory_limits.hpp")
+                budget.string_bytes(decoded.size(), 1);
+#endif
                 decoded += src[pos++];
             }
             throw error("unterminated multiline string");
@@ -821,10 +880,16 @@ private:
         while (!atEnd() && src[pos] != q) {
             if (src[pos] == '\n' || src[pos] == '\r') throw error("unterminated string");
             if (src[pos] == '\\' && pos + 1 < src.size()) {
+#if __has_include("memory_limits.hpp")
+                budget.string_bytes(decoded.size(), 2);
+#endif
                 decoded += src[pos++];  // keep the backslash + escaped char for decodeEscapes
                 decoded += src[pos++];
                 continue;
             }
+#if __has_include("memory_limits.hpp")
+            budget.string_bytes(decoded.size(), 1);
+#endif
             decoded += src[pos++];
         }
         if (atEnd()) throw error("unterminated string");
@@ -849,6 +914,9 @@ private:
         }
 
         while (true) {
+#if __has_include("memory_limits.hpp")
+            detail::parse_budget::scope level(budget, 1);
+#endif
             toml_value element = parseValue();
             toml_value& slot = arr.emplace_back(std::move(element));
             if (raw()) slot.lead_ = lead;
@@ -905,6 +973,9 @@ private:
             skipWs();
             const std::string separator = src.substr(sep_start, pos - sep_start);
 
+#if __has_include("memory_limits.hpp")
+            detail::parse_budget::scope level(budget, keys.size());
+#endif
             toml_value value = parseValue();
 
             toml_table& target = descend(result.as_table(), keys.begin(), keys.end() - 1);
@@ -948,6 +1019,22 @@ toml parse(const std::string& str, fidelity f)
 }
 
 } // namespace scl2::parser_impl
+
+#if __has_include("memory_limits.hpp")
+namespace scl2 {
+toml toml::fromString(const std::string& str, fidelity f, const memory_limits& limits) {
+    check_limit(limit_kind::input_bytes, limits.max_input_bytes, str.size());
+    parser_impl::parser p(str, f);
+    p.budget.limits = limits;
+    return p.parse();
+}
+#if __has_include("limited_read.hpp")
+toml toml::fromFile(const std::filesystem::path& path, fidelity f, const memory_limits& limits) {
+    return fromString(detail::read_limited_text(path, limits), f, limits);
+}
+#endif
+} // namespace scl2
+#endif
 
 // ============================ serializer impl =============================
 

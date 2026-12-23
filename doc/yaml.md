@@ -23,11 +23,7 @@ target_link_libraries(target SharedCppLib2::yaml)
 
 ## Description
 
-`yaml` provides YAML 1.2 parsing for SharedCppLib2. It supports a streaming, line-oriented parser with feature flags for incremental adoption of the full YAML specification.
-
-> [!WARNING]
-> This module is in early development (v0.1.0). Currently implements block-style mappings and sequences, scalars, comments, anchors (`&`, `*`), and double-quoted escapes. Flow style (`{}`, `[]`), tags (`!!`), and multi-document streams are not yet supported but are designed into the feature flag system.
->
+The module uses a line-oriented parser for a subset of YAML 1.2. See the `FEATURE_SUPPORT` block in `yaml.hpp` for the syntax it handles and its limitations.
 
 
 ### Standalone Import
@@ -93,11 +89,10 @@ std::string yaml = doc.toString(cfg);
 
 ### Feature flags
 
-Control which YAML features the parser accepts:
+Toggle anchor and alias handling with `features::anchors`. The other flags are reserved and currently have no effect.
 
 ```cpp
 scl2::yaml::features feat;
-feat.comments   = false;  // disable # comments
 feat.anchors    = false;  // disable &/*
 
 auto doc = scl2::yaml::document::fromString(input, feat);
@@ -181,11 +176,11 @@ static document fromString(const std::string& input, features feat = {});
 
 ### features
 
-Controls which YAML features the parser accepts. Set directly on a `parser` instance or pass to `fromStream`/`fromString`.
+Toggle anchor and alias handling with `features::anchors`. The other flags are reserved and currently have no effect.
 
 ```cpp
 struct features {
-    bool comments   = true;   // # line comments
+    bool comments   = true;   // Reserved
     bool multi_line = true;   // | and > scalar blocks (not yet implemented)
     bool anchors    = true;   // &anchor and *alias
     bool tags       = false;  // !!type tags (not yet implemented)
