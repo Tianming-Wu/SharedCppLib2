@@ -305,8 +305,11 @@ target_compile_definitions(json PUBLIC
 )
 
 # 库列表
+add_library(symmath STATIC src/symmath.cpp src/simplify.cpp)
+target_link_libraries(symmath PUBLIC basic rational)
+
 set(TARGET_LIST
-    sha256 sha512 sha1 crc32 basic indexer regexfilter
+    sha256 sha512 sha1 crc32 basic symmath indexer regexfilter
     logt logc platform perm process arguments ini abstract xml xml2 json2 encoding debug
     console aes keydb types condition filesystem datauri json toml i18n yaml settings
     fileio file resourced uri pipe serial
