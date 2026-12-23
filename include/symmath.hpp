@@ -22,6 +22,9 @@
 
 #include "rational.hpp"
 #include <memory>
+#include <functional>
+#include <map>
+#include <span>
 #include <utility>
 
 namespace scl2 {
@@ -38,7 +41,7 @@ enum class type {
     matrix, vector, special,
     add, multiply, divide,
     power,
-    variable, function,    // 变量与符号函数（sin/cos…），保留为树节点
+    variable, function, derivative,    // 变量与符号函数（sin/cos…），保留为树节点
 };
 
 // Construction preserves the expression, not the original spelling.
@@ -60,10 +63,15 @@ struct run_config {
 // 以防 LaTeX 等外部输入凭空造出 sin(x, y) 这类无效表达式。
 // 未登记的名字一律视为用户自定义函数，元数不限。
 // max_args == -1 表示参数个数无上限。
+class symobject;
+using unary_derivative = symobject (*)(const symobject&);
+
 struct function_signature {
     const char* name;
     int min_args;
     int max_args;
+    unary_derivative derivative = nullptr; // d f(u) / du, before the chain rule
+    bool binds_variable = false;
 };
 
 // 查询标准函数签名；未登记的自定义函数返回 nullptr。
@@ -74,7 +82,7 @@ const function_signature* find_function_signature(std::string_view name);
 // “同一表示、多种含义”。sum / product 是 n 元节点（保存操作数列表），因此
 // a+b+c 能自动拼成同一个列表；同时嵌套 add 子项仍可存在，显式分组
 // (a+b)+c 也能被表示。
-class symobject;
+struct derivative_node;
 struct complex_node;
 struct power_node;
 struct sum_node;
@@ -97,6 +105,10 @@ public:
     // This is the core of the symbolic math system. However, it is quite possible
     // that for a long period of time, this function will be incomplete and not work for all cases.
     symobject run() const;
+    // Scalar derivative on the common differentiability domain. Other symbols are independent.
+    // The result is simplified. Unknown functions retain formal partial derivatives.
+    symobject diff(const symobject& variable) const;
+    static symobject partial(symobject call, std::vector<size_t> indices);
     // 同 run()，但以给定策略配置驱动（默认配置下与 run() 等价）。
     symobject run(const run_config& cfg) const;
 
@@ -170,6 +182,7 @@ private:
     friend class ::scl2::latex_printer;   // LaTeX 输出模块需读取节点私有内容
     friend class ::scl2::latex_parser;    // LaTeX 输入解析需读取节点私有内容
     friend class simplifier;
+    friend class differentiator;
     // 结构全序（供 run() 内 canonical 排序 / 同类项 key 使用；只读，不改树）
     static int compare(const symobject& a, const symobject& b);
 
@@ -186,7 +199,8 @@ private:
         std::shared_ptr<const divide_node>,     // divide（二元，显式分层）
         std::shared_ptr<const std::vector<symobject>>, // vector
         std::shared_ptr<const var_node>,        // variable（符号变量）
-        std::shared_ptr<const function_node>    // function（sin/cos…，保留不展开）
+        std::shared_ptr<const function_node>,   // function（sin/cos…，保留不展开）
+        std::shared_ptr<const derivative_node>
     > m_value;
 };
 
@@ -207,7 +221,14 @@ struct function_node {
     std::optional<symobject> superscript;  // \sum^{上标}
 };
 
+// A formal derivative either differentiates an expression by a symbol or
+// differentiates a function by a sequence of zero-based argument positions.
+struct derivative_node {
+    symobject operand;
+    std::variant<symobject, std::vector<size_t>> respect_to;
+};
 
+using partial_rule = std::function<symobject(std::span<const symobject>, size_t)>;
 
 // Assumptions apply to free, unsubscripted scalar names in this context.
 // No global state. Each call starts a new simplification pass.
@@ -217,9 +238,19 @@ public:
     void assume_real(std::string name) { real_.insert(std::move(name)); }
     void assume_positive(std::string name) { positive_.insert(std::move(name)); }
     symobject simplify(const symobject& expr) const;
+    symobject differentiate(const symobject& expr, const symobject& variable) const;
+
+    // The callback supplies a partial derivative at the given arguments.
+    // The engine multiplies it by the corresponding inner derivative.
+    void register_function(std::string name, size_t arity, partial_rule rule);
+    symobject function(std::string name, std::vector<symobject> args) const;
 
 private:
     friend class simplifier;
+    friend class differentiator;
+    struct definition { size_t arity; partial_rule partial; };
+    std::map<std::string, definition, std::less<>> definitions_;
+    const definition* lookup(std::string_view name, size_t arity) const;
     std::set<std::string> real_, positive_;
 };
 

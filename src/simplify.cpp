@@ -315,7 +315,8 @@ class simplifier {
     expr function(const expr& e, int depth) const {
         const auto& f = get<function_node>(e);
         // Keep binders opaque until local symbol scopes are available.
-        if (f.name == "sum" || f.name == "prod" || f.name == "int" || f.name == "lim")
+        ctx.lookup(f.name, f.args.size());
+        if (auto sig = find_function_signature(f.name); sig && sig->binds_variable)
             return e.copy();
         list args;
         args.reserve(f.args.size());

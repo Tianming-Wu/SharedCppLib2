@@ -7,42 +7,10 @@
 
 namespace scl2::sym {
 
-// 标准函数签名表（名字 / 最少参数 / 最多参数，-1 = 不限）。
-// 这里是函数元数知识的唯一来源：构造校验与 LaTeX 输出都查它，
-// 避免各模块各自维护一份名单而彼此不一致。
-namespace {
-
-constexpr function_signature k_function_table[] = {
-    // 三角 / 双曲 / 反三角：均单参
-    {"sin", 1, 1},   {"cos", 1, 1},   {"tan", 1, 1},
-    {"cot", 1, 1},   {"sec", 1, 1},   {"csc", 1, 1},
-    {"sinh", 1, 1},  {"cosh", 1, 1},  {"tanh", 1, 1},  {"coth", 1, 1},
-    {"arcsin", 1, 1},{"arccos", 1, 1},{"arctan", 1, 1},{"arccot", 1, 1},
-    // 指数 / 对数：log 允许 log(value) 与 log(value, base)
-    {"exp", 1, 1},   {"ln", 1, 1},    {"log", 1, 2},
-    // 其它单参
-    {"abs", 1, 1},   {"sqrt", 1, 1},
-    // 动态 n 元（单参时退化为自身）
-    {"min", 1, -1},  {"max", 1, -1},
-    // 大算子：上/下限由 subscript / superscript 承载，body 作为唯一实参
-    {"sum", 1, 1},   {"prod", 1, 1},  {"int", 1, 1},   {"lim", 1, 1},
-    // 关系（= 与 \to 中缀运算符，渲染时特判）
-    {"eq", 2, 2},     {"to", 2, 2},
-};
-
-} // namespace
-
-const function_signature* find_function_signature(std::string_view name)
-{
-    for (const auto& sig : k_function_table)
-        if (name == sig.name) return &sig;
-    return nullptr;
-}
-
 // variant 备选索引 与 语义 type 的对应：
 //   0 none, 1 integer, 2 floatpoint, 3 fraction, 4 complex,
 //   5 power, 6 add(sum), 7 multiply(product), 8 divide, 9 vector,
-//   10 variable, 11 function
+//   10 variable, 11 function, 12 derivative
 type symobject::symtype() const
 {
     switch (m_value.index()) {
@@ -58,6 +26,7 @@ type symobject::symtype() const
         case 9:  return type::vector;
         case 10: return type::variable;
         case 11: return type::function;
+        case 12: return type::derivative;
         default: return type::none;
     }
 }
@@ -73,7 +42,7 @@ bool symobject::is_operation() const
 {
     const type t = symtype();
     return t == type::add || t == type::multiply
-        || t == type::divide || t == type::power;
+        || t == type::divide || t == type::power || t == type::derivative;
 }
 
 bool symobject::is_array_operation() const
@@ -357,6 +326,18 @@ int symobject::compare(const symobject& a, const symobject& b)
             auto& y = *std::get<std::shared_ptr<const divide_node>>(b.m_value);
             if (int c = compare(x.numerator, y.numerator)) return c;
             return compare(x.denominator, y.denominator);
+        }
+        case type::derivative: {
+            const auto& x = *std::get<std::shared_ptr<const derivative_node>>(a.m_value);
+            const auto& y = *std::get<std::shared_ptr<const derivative_node>>(b.m_value);
+            if (int c = compare(x.operand, y.operand)) return c;
+            if (x.respect_to.index() != y.respect_to.index())
+                return x.respect_to.index() < y.respect_to.index() ? -1 : 1;
+            if (auto v = std::get_if<symobject>(&x.respect_to))
+                return compare(*v, std::get<symobject>(y.respect_to));
+            const auto& i = std::get<std::vector<size_t>>(x.respect_to);
+            const auto& j = std::get<std::vector<size_t>>(y.respect_to);
+            return i < j ? -1 : i > j;
         }
         case type::function: {
             auto& x = *std::get<std::shared_ptr<const function_node>>(a.m_value);

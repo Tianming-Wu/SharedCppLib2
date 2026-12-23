@@ -192,6 +192,23 @@ private:
                 if (real_str.empty()) return (im_neg ? "-" : "") + im;
                 return real_str + (im_neg ? " - " : " + ") + im;
             }
+            case sym::type::derivative: {
+                const auto& d = *std::get<std::shared_ptr<const sym::derivative_node>>(e.m_value);
+                if (auto v = std::get_if<symobject>(&d.respect_to))
+                    return "\\frac{d}{d" + full(*v) + "}(" + full(d.operand) + ")";
+                const auto& indices = std::get<std::vector<size_t>>(d.respect_to);
+                const auto& f = *std::get<std::shared_ptr<const sym::function_node>>(d.operand.m_value);
+                auto call = full(d.operand);
+                if (f.args.size() == 1 && !sym::find_function_signature(f.name)) {
+                    call.insert(call.find('('), indices.size(), '\'');
+                    return call;
+                }
+                std::string prefix;
+                // The rightmost partial acts first.
+                for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+                    prefix += "\\partial_{" + std::to_string(*it + 1) + "}";
+                return prefix + call;
+            }
             case sym::type::function: {
                 auto& fn = *std::get<std::shared_ptr<const sym::function_node>>(e.m_value);
 
@@ -636,6 +653,23 @@ private:
             }
             return make_function("sqrt", parse_script_arg());
         }
+        if (name == "partial") {
+            // Display indices are one-based; preserve higher partials in differentiation order.
+            std::vector<size_t> indices;
+            for (;;) {
+                expect('_');
+                auto index = parse_script_arg().exact_value();
+                if (!index || !index->is_integer() || index->numerator() <= 0 ||
+                    uint64_t(index->numerator()) > SIZE_MAX)
+                    throw std::invalid_argument("latex: invalid partial derivative index");
+                indices.push_back(static_cast<size_t>(index->numerator() - 1));
+                skip_ws();
+                if (!at_command("partial")) break;
+                read_command();
+            }
+            std::reverse(indices.begin(), indices.end());
+            return sym::symobject::partial(parse_atom(), std::move(indices));
+        }
         if (name == "operatorname") {
             skip_ws();
             std::string fn_name;
@@ -661,6 +695,8 @@ private:
     // 读可选上下标 + 参数列表：\log_{2}(x)、\sin x、\operatorname{f}(a, b)
     sym::symobject parse_function_args(std::string name)
     {
+        size_t primes = 0;
+        while (peek() == '\'') { ++primes; ++m_pos; }
         std::optional<sym::symobject> sub, sup;
         for (;;) {
             skip_ws();
@@ -683,8 +719,12 @@ private:
         } else {
             args.push_back(parse_postfix());                   // \sin x
         }
-        return sym::symobject::function(std::move(name), std::move(args),
-                                        std::move(sub), std::move(sup));
+        if (primes && (args.size() != 1 || sub || sup || sym::find_function_signature(name)))
+            throw std::invalid_argument("latex: prime requires a unary function");
+        auto call = sym::symobject::function(std::move(name), std::move(args), std::move(sub));
+        if (primes) return sym::symobject::partial(std::move(call), std::vector<size_t>(primes, 0));
+        if (sup) return sym::symobject::power(std::move(call), std::move(*sup));
+        return call;
     }
 
     // 大算子：\sum_{i=1}^{n} body —— 上下限入 subscript/superscript，body 作为唯一实参
