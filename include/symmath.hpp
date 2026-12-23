@@ -18,7 +18,7 @@
 #include <type_traits>
 #include <cmath>
 
-#include "math.hpp"
+#include "tensor.hpp"
 
 // currently for building arrays. May be excluded in the future
 // if we want to make this module standalone.
