@@ -23,6 +23,7 @@ void validate(const bindings& values) {
 // A pass is scoped to one immutable input and one environment. Nested
 // bindings use separate caches even when they visit the same DAG node.
 class rewriter {
+    friend class symobject;
     const bindings& values;
     const context* ctx;
     int limit;
@@ -204,6 +205,10 @@ public:
         return result;
     }
 };
+
+bool S::contains_variable(const S& variable, int budget) const {
+    return rewriter::contains(*this, variable, budget);
+}
 
 S S::substitute(const S& variable, const S& value) const { return substitute({{variable, value}}); }
 

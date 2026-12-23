@@ -58,6 +58,9 @@ struct run_config {
     int_float_mode int_float = int_float_mode::keep_separate;
     bool fold_integer_complex = true;   // 折叠纯整数复数（整数档精确，安全）
     int  max_depth = 4096;              // 化简递归深度上限（防爆栈）
+    // Explicit expansion/collection only. Bound generated terms and work separately.
+    size_t max_terms = 16384;
+    size_t max_products = 262144;
 };
 
 // —— 标准函数签名表 ——
@@ -110,6 +113,10 @@ public:
     // Scalar derivative on the common differentiability domain. Other symbols are independent.
     // The result is simplified. Unknown functions retain formal partial derivatives.
     symobject diff(const symobject& variable) const;
+    // Expand scalar sums/products and positive integer powers. Functions stay opaque.
+    symobject expand() const;
+    // Collect in descending powers. Throws domain_error for a non-polynomial in variable.
+    symobject collect(const symobject& variable) const;
     // Simultaneous substitution. Inserted values are not revisited or simplified.
     using bindings = std::vector<std::pair<symobject, symobject>>;
     symobject substitute(const symobject& variable, const symobject& value) const;
@@ -191,6 +198,8 @@ private:
     friend class simplifier;
     friend class differentiator;
     friend class rewriter;
+    friend class algebra;
+    bool contains_variable(const symobject& variable, int budget) const;
     // 结构全序（供 run() 内 canonical 排序 / 同类项 key 使用；只读，不改树）
     static int compare(const symobject& a, const symobject& b);
 
@@ -244,6 +253,13 @@ struct derivative_node {
 
 using partial_rule = std::function<symobject(std::span<const symobject>, size_t)>;
 
+// Sparse powers. The zero polynomial has no entries and no degree.
+using polynomial_coefficients = std::map<int64_t, symobject, std::greater<>>;
+struct polynomial_division {
+    symobject quotient;
+    symobject remainder;
+};
+
 // Assumptions apply to free, unsubscripted scalar names in this context.
 // No global state. Each call starts a new simplification pass.
 class context {
@@ -254,11 +270,20 @@ public:
     symobject simplify(const symobject& expr) const;
     symobject differentiate(const symobject& expr, const symobject& variable) const;
 
-    // The callback supplies a partial derivative at the given arguments.
-    // The engine multiplies it by the corresponding inner derivative.
+    symobject expand(const symobject& expr) const;
+    symobject collect(const symobject& expr, const symobject& variable) const;
+    polynomial_coefficients coefficients(const symobject& expr, const symobject& variable) const;
+    // Euclidean division in Q[variable]. No cancellation of symbolic denominators.
+    polynomial_division divmod(const symobject& dividend, const symobject& divisor,
+                               const symobject& variable) const;
+
+    // Monic gcd in Q[variable], with gcd(0,0) = 0.
+    symobject polynomial_gcd(const symobject& a, const symobject& b, const symobject& variable) const;
+
     // Formula definitions are expanded before simplification and differentiation.
     void define_function(std::string name, std::vector<symobject> parameters, symobject body);
     symobject evaluate(const symobject& expr, const symobject::bindings& values) const;
+    // The callback supplies a partial derivative. The engine applies the chain rule.
     void register_function(std::string name, size_t arity, partial_rule rule);
     symobject function(std::string name, std::vector<symobject> args) const;
 
