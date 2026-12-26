@@ -146,6 +146,7 @@ target_link_libraries(toml PUBLIC orderedmap)
 add_library(settings STATIC src/settings.cpp)
 target_link_libraries(settings PUBLIC json2 toml ini xkeydb)
 add_library(i18n STATIC src/i18n.cpp)
+add_library(translation STATIC src/translation.cpp src/translation_lang.cpp)
 add_library(yaml STATIC src/yaml.cpp)
 add_library(bitmap STATIC src/bitmap.cpp)
 add_library(qrcode STATIC src/qrcode.cpp)
@@ -296,7 +297,7 @@ target_compile_definitions(json PUBLIC
 set(TARGET_LIST
     sha256 sha512 sha1 crc32 basic indexer regexfilter
     logt logc platform perm process arguments ini abstract xml xml2 json2 encoding debug
-    console aes keydb types condition filesystem datauri json toml i18n yaml settings
+    console aes keydb types condition filesystem datauri json toml i18n translation yaml settings
     fileio file resourced uri pipe serial
     network_core network_dns network_tcp network_udp network_http network_io network_ws
     bitmap qrcode barcode zlib png xkeydb

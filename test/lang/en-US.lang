@@ -1,0 +1,5 @@
+// {0} is a translated label, {1} is a date.
+{ "demo.title", L"Calendar" },
+{ "demo.event", L"{0} on {1}" },
+{ "demo.days", L"Today\0Tomorrow\0Later" },
+{ "demo.format", L"{{{1}}} {0} {1}" },

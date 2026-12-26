@@ -3,6 +3,7 @@
 See [release.md](doc/release.md) for the releasing standards.
 
 ## [Unreleased]
+- Added [translation](doc/translation.md) with independent translators, deferred arguments, embedded UTF-8 `.lang` catalogs and optional ResourcePack loading. The existing JSON i18n API is unchanged.
 - Integrated [SCL2EventSubsystem](event/README.md) as optional `event/` sources with thread-affine delivery, language notifications and Windows pipe readiness. Build with `SCL2_BUILD_EVENT=ON` or configure `event/` alone. Removed the global `SCL2_EVENT_SUBSYSTEM` variant and `scl2mode.hpp`. Rebuild consumers against the ordinary library.
 - Added overlapping argument groups, handle-based dependencies and conditional rules checked against converted values before assignment.
 - Breaking change in [arguments](doc/arguments.md). Declare parameters before parsing and move `argc, argv` to `parse()`. Typed handles support both external and parser-owned values. Added positional arguments, nested commands, generated help and structured diagnostics.

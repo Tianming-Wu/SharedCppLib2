@@ -36,6 +36,20 @@ scl2_add_test(fileio fileio)
 scl2_add_test(filesystem filesystem)
 set_tests_properties(scl2.filesystem PROPERTIES SKIP_RETURN_CODE 77)
 scl2_add_test(hmac hmac sha256)
+scl2_add_test(translation translation)
+if(NOT CMAKE_CROSSCOMPILING)
+    set(lang_dir "${CMAKE_CURRENT_SOURCE_DIR}/lang")
+    set(lang_out "${CMAKE_CURRENT_BINARY_DIR}/languages")
+    add_custom_command(
+        OUTPUT "${lang_out}.hpp" "${lang_out}.cpp" "${lang_out}.pack"
+        COMMAND resgen "${lang_dir}" "${lang_out}.hpp" "${lang_out}.cpp" languages
+        COMMAND resgen --pack "${lang_out}.pack" "${lang_dir}"
+        DEPENDS resgen "${lang_dir}/en-US.lang" "${lang_dir}/zh-CN.lang"
+        VERBATIM)
+    scl2_add_test(translation_pack translation resourced ARGS "${lang_out}.pack")
+    target_sources(scl2_test_translation_pack PRIVATE "${lang_out}.cpp" "${lang_out}.hpp")
+    target_include_directories(scl2_test_translation_pack PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 scl2_add_test(json json)
 scl2_add_test(json_export json)
 scl2_add_test(keydb keydb)

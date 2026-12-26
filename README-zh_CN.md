@@ -36,6 +36,7 @@ Other languages: [English](README.md)
 - **[`ansiio`](doc/zh_CN/ansi.md)** - ANSI 终端输出和格式化
 - **[`color`](doc/zh_CN/color.md)** - 颜色类型、常量和转换
 - **[`stringlist`](doc/zh_CN/stringlist.md)** - 增强型字符串操作，提供类似 Qt 的 API
+- **[`translation`](doc/zh_CN/translation.md)** - 内嵌 .lang 词表、延迟格式化和可选资源包
 - **[`aes`](doc/zh_CN/aes.md)** - AES 加密（128/192/256-bit，ECB/CBC）
 - **`base64`** - Base64 编码和解码工具
 - **[`bytearray`](doc/zh_CN/bytearray.md)** - 二进制数据管理和序列化
