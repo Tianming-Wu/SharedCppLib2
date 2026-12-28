@@ -43,6 +43,7 @@ Other languages: [English](README.md)
 - **[`logt`](doc/zh_CN/logt.md)** - 高性能异步日志记录
 - **[`logc`](doc/zh_CN/logc.md)** - 为 logt 提供彩色控制台输出
 - **`indexer`** - 数据索引和搜索工具
+- **[`symmath`](doc/zh_CN/symmath.md)** - 符号表达式、精确有理数、代数和微积分（实验性）
 - **`bigint`** - 任意精度大整数运算
 - **`bigfloat`** - 任意精度大浮点数运算
 - **[`regexfilter`](doc/zh_CN/regexfilter.md)** - 基于正则表达式的黑名单/白名单过滤
