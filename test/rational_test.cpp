@@ -7,6 +7,10 @@
 using Q = scl2::num::rational64;
 static_assert(std::is_trivially_copyable_v<Q>);
 static_assert(!std::is_constructible_v<Q, double>);
+static_assert(Q(INT64_MIN, 3) < Q(INT64_MIN, 5));
+static_assert(Q(INT64_MAX - 1, INT64_MAX) > Q(INT64_MAX - 2, INT64_MAX - 1));
+static_assert(Q(INT64_MIN) < Q(-1, INT64_MAX));
+static_assert(Q(2, 4) <= Q(1, 2) && Q(1, 2) < 1 && -1 < Q(-1, 2));
 static_assert(Q(0, INT64_MIN) == 0);
 static_assert(Q(INT64_MIN, INT64_MIN) == 1);
 static_assert(Q(6, -8) == Q(-3, 4));
@@ -43,6 +47,7 @@ int main() {
         const Q x(a, b), y(c, d);
         assert(x.denominator() > 0);
         assert(std::gcd(x.numerator(), x.denominator()) == 1);
+        assert((x <=> y) == (x.numerator() * y.denominator() <=> y.numerator() * x.denominator()));
         assert(x + y == Q(a*d + b*c, b*d));
         assert(x - y == Q(a*d - b*c, b*d));
         assert(x * y == Q(a*c, b*d));

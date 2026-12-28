@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <concepts>
 #include <cstdint>
 #include <limits>
@@ -75,6 +76,22 @@ public:
     constexpr bool is_integer() const noexcept { return d_ == 1; }
 
     friend constexpr bool operator==(rational64, rational64) = default;
+    // Compare continued fractions. Taking reciprocals reverses the ordering.
+    friend constexpr std::strong_ordering operator<=>(rational64 a, rational64 b) {
+        if (a.d_ == b.d_ || (a.n_ < 0) != (b.n_ < 0)) return a.n_ <=> b.n_;
+        U x = magnitude(a.n_), y = magnitude(b.n_), u = U(a.d_), v = U(b.d_);
+        bool reverse = a.n_ < 0;
+        for (;;) {
+            const U m = x / u, n = y / v;
+            if (m != n) return reverse ? n <=> m : m <=> n;
+            const U r = x % u, s = y % v;
+            if (!r || !s) return reverse ? s <=> r : r <=> s;
+            x = u; u = r;
+            y = v; v = s;
+            reverse = !reverse;
+        }
+    }
+
     constexpr rational64 operator-() const {
         return rational64(signed_value(magnitude(n_), n_ >= 0), d_);
     }
