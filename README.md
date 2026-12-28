@@ -36,20 +36,21 @@ I still tried to make the API design as good (friendly, easy-to-use) as possible
 - **[`ansiio`](doc/ansi.md)** - ANSI terminal output and formatting
 - **[`color`](doc/color.md)** - Color types, constants and conversions
 - **[`stringlist`](doc/stringlist.md)** - Enhanced string manipulation with Qt-inspired API
-- **[`arguments`](doc/arguments.md)** - Type-safe command-line argument parsing (argparse-inspired)
+- **[arguments](doc/arguments.md)** - Declarative command-line parsing with typed options, positional arguments and nested commands
+- **[i18n](doc/i18n.md)** - JSON language catalogs
+- **[`translation`](doc/translation.md)** - Embedded .lang catalogs, deferred formatting and optional resource packs
 - **[`aes`](doc/aes.md)** - AES encryption (128/192/256-bit, ECB/CBC)
 - **`base64`** - Base64 encoding and decoding utilities
 - **[`bytearray`](doc/bytearray.md)** - Binary data management and serialization
 - **[`sha256`](doc/sha256.md)** - SHA-256 cryptographic hash implementation
 - **[`crc32`](doc/crc32.md)** - CRC-32 checksum implementation
 - **[`hmac`](doc/hmac.md)** - Header-only HMAC implementation based on hash providers
+- **[windigisign](include/windigisign.hpp)** - Windows file signature verification and signer public-key fingerprints
 - **[`logt`](doc/logt.md)** - High-performance asynchronous logging
 - **[`logc`](doc/logc.md)** - Colored console output for logt
 - **`indexer`** - Data indexing and search utilities
-- **`bigint`** - Arbitrary-precision integer arithmetic
-- **`bigfloat`** - Arbitrary-precision decimal arithmetic
 - **[`regexfilter`](doc/regexfilter.md)** - Regex-based blacklist/whitelist filtering
-- **`atxsort`** - Universal sorting algorithms
+- **[atxsort.hpp](include/atxsort.hpp)** - Sorting algorithms in `scl2::sort`
 - **[`ini`](doc/ini.md)** - INI configuration parser and writer
 - **[`json`](doc/json.md)** - JSON parsing, manipulation and serialization (early development)
 - **[`yaml`](doc/yaml.md)** - YAML 1.2 parser with streaming support (early development)
@@ -58,13 +59,21 @@ I still tried to make the API design as good (friendly, easy-to-use) as possible
 - **[`json2`](doc/json2.md)** - Lossless JSON: the source text is kept, so an edited file writes back unchanged (early development)
 - **[`settings`](doc/settings.md)** - An application's settings bound to one file: nested keys, typed getters, JSON / TOML / INI / xkeydb behind one object
 - **[`encoding`](doc/encoding.md)** - The encoding boundary: UTF-8 inside, conversion at the edges (paths, code pages, byte order marks, the console)
+- **[filesystem](doc/abstractfs_catalog.md)** - List native directories and query Windows NTFS indexes with `list_directory()`
+- **[abstractfs](doc/abstractfs_catalog.md)** - Virtual directories with shared file references and `.afs` snapshots. Use `abstractfs_json` for JSON import and export.
 - **[`resourced`](doc/resourced.md)** - Named resources resolved through layered sources (a blob in the binary, a pack file, a directory of loose files), zero-copy views over a blob already in memory, and bytes into window icons on Windows
 - **`platform`** - Cross-platform utilities and abstractions
 - **[`process`](doc/process.md)** - Child process management with pipe-based stdio (QProcess-inspired)
+- **[network](doc/network.md)** - Addresses, DNS, TCP and UDP
+- **[network_http](doc/http.md)** - HTTP client and server, with file transfers through `network_io`
+- **[network_ws](doc/ws.md)** - WebSocket client for text and binary messages
 - **[`unixsocket`](doc/unixsocket.md)** - Local (AF_UNIX) sockets, POSIX only
 - **[`pipe`](doc/pipe.md)** - Named pipes: one server, many clients, Windows only
 - **[`serial`](doc/serial.md)** - Serial ports as a stream: line settings, timeouts, modem lines, Windows and POSIX
 - **`xml`** - XML parsing and serialization library (in development) (Warning: Though the module is basically functional, some functions are yet unsafe and cause crashes.)
+- **[framing](doc/framing.md)** - Header-only delimiter framing for byte streams, including serial ports
+- **[xml2](doc/xml2.md)** - XML parsing and editing with source preservation
+- **[event](event/README.md)** - Optional event loops, queued signals and adapters for language changes and Windows pipes
 - **[`bitmap`](doc/bitmap.md)** - Pixel bitmap container with drawing support (BMP I/O)
 - **[`barcode`](doc/barcode.md)** - Linear barcode encoders (Code 39, Code 128, EAN-13 / UPC-A / EAN-8 with guard bars)
 - **[`qrcode`](doc/qrcode.md)** - QR Code encoder (Reed-Solomon error correction)
@@ -112,7 +121,20 @@ find_package(SharedCppLib2 REQUIRED)
 target_link_libraries(your_target SharedCppLib2::basic)
 ```
 
-**Available targets:** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `memory_limits`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `orderedmap`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
+Use the `SharedCppLib2::` prefix with the installed targets below. Target names are case-sensitive.
+
+| Group | CMake targets |
+| --- | --- |
+| Core and utilities | `basic`, `api`, `abstract`, `arguments`, `bits`, `cache`, `condition`, `console`, `debug`, `engineering`, `exexception`, `indexer`, `multindex`, `orderedmap`, `percentage`, `platform`, `RAII`, `regexfilter`, `rerr`, `singleinst`, `structural_binding`, `typemask`, `types`, `undostack` |
+| Text, logging and localization | `encoding`, `i18n`, `translation`, `logc`, `logh`, `logt` |
+| Formats and storage | `base64`, `datauri`, `ini`, `json`, `json2`, `keydb`, `memory_limits`, `settings`, `toml`, `uri`, `xkeydb`, `xml`, `xml2`, `yaml` |
+| Files and processes | `abstractfs`, `abstractfs_json`, `file`, `fileio`, `filesystem`, `perm`, `process`, `resourced` |
+| Networking and I/O | `network`, `network_core`, `network_dns`, `network_http`, `network_io`, `network_tcp`, `network_udp`, `network_ws`, `pipe`, `serial`, `unixsocket` |
+| Images and compression | `barcode`, `bitmap`, `compression`, `png`, `qrcode`, `zlib` |
+| Hashes and encryption | `aes`, `crc32`, `hmac`, `sha1`, `sha256`, `sha512` |
+| Windows only | `windigisign` |
+
+The `pipe` API is Windows-only and `unixsocket` is POSIX-only. The optional [event subsystem](event/README.md) uses the `scl2event::` namespace.
 
 ### 4. Code Example
 ```cpp

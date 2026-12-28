@@ -286,9 +286,70 @@ scl2::bytearray aes_cbc<K>::decrypt(const scl2::bytearray& data, const scl2::byt
     return unpad16(dec);
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-//  aes_ecb::stream_type
-// ═══════════════════════════════════════════════════════════════════════
+// ─── Streaming ECB and CBC ──────────────────────────────────────────────
+// During decryption a full block may still be the padded final block.
+// Emit it only once at least one more byte arrives, or let end() unpad it.
+template<class Cipher>
+static bytearray stream_update(const bytearray& chunk, bytearray& pending,
+                               const bytearray& key, cipher_dir dir, std::byte* chain) {
+    if (chunk.empty()) return {};
+
+    constexpr size_t block = Cipher::block_size;
+    const size_t total = pending.size() + chunk.size();
+    const size_t available = total - (dir == cipher_dir::Decrypt ? 1 : 0);
+    const size_t output_size = available - available % block;
+    if (!output_size) {
+        pending.append(chunk);
+        return {};
+    }
+
+    bytearray output(output_size);
+    std::byte rk[Cipher::rk_count];
+    aes_key_expand(key.data(), rk, Cipher::key_size, Cipher::round_count);
+
+    size_t offset = 0;
+    for (size_t pos = 0; pos < output_size; pos += block) {
+        const std::byte* input = chunk.data() + offset;
+        if (!pending.empty()) {
+            const size_t take = block - pending.size();
+            pending.append(input, take);
+            offset += take;
+            input = pending.data();
+        } else {
+            offset += block;
+        }
+
+        std::byte* out = output.data() + pos;
+        if (dir == cipher_dir::Encrypt) {
+            if (chain) {
+                for (size_t j = 0; j < block; ++j) chain[j] ^= input[j];
+                input = chain;
+            }
+            aes_encrypt_blk(input, out, rk, Cipher::round_count);
+            if (chain) std::memcpy(chain, out, block);
+        } else {
+            aes_decrypt_blk(input, out, rk, Cipher::round_count);
+            if (chain) {
+                for (size_t j = 0; j < block; ++j) out[j] ^= chain[j];
+                std::memcpy(chain, input, block);
+            }
+        }
+        pending.clear();
+    }
+
+    pending.append(chunk.data() + offset, chunk.size() - offset);
+    return output;
+}
+
+template<class Cipher>
+static bytearray stream_end(bytearray& pending, const bytearray& key, cipher_dir dir) {
+    // The one-shot API handles PKCS7 padding, including empty or partial ciphertext.
+    auto result = dir == cipher_dir::Encrypt
+        ? Cipher::encrypt(pending, key)
+        : Cipher::decrypt(pending, key);
+    pending.clear();
+    return result;
+}
 
 template<size_t K>
 aes_ecb<K>::stream_type::stream_type(const scl2::bytearray& key, cipher_dir dir)
@@ -300,70 +361,13 @@ aes_ecb<K>::stream_type::stream_type(const scl2::bytearray& key, cipher_dir dir)
 
 template<size_t K>
 scl2::bytearray aes_ecb<K>::stream_type::update(const scl2::bytearray& chunk) {
-    // Flush buffer first
-    if (!buf_.empty()) {
-        size_t need = block_size - buf_.size();
-        size_t take = std::min(need, chunk.size());
-        buf_.append(chunk.subarr(0, take));
-        if (buf_.size() < block_size) return {}; // still not full
-        // Buffer is full, process it below as the first block
-    }
-
-    scl2::bytearray result;
-    std::byte rk[rk_count];
-    aes_key_expand(key_.data(), rk, key_size, round_count);
-
-    size_t offset = buf_.empty() ? 0 : block_size - buf_.size();
-
-    // Process the buffered block first if we just filled it
-    if (!buf_.empty()) {
-        result.append(scl2::bytearray(block_size, std::byte{0}));
-        if (dir_ == cipher_dir::Encrypt)
-            aes_encrypt_blk(buf_.data(), result.data(), rk, round_count);
-        else
-            aes_decrypt_blk(buf_.data(), result.data(), rk, round_count);
-        buf_.clear();
-    }
-
-    // Process full blocks from chunk
-    size_t remaining = chunk.size() - offset;
-    size_t full_blocks = remaining / block_size;
-
-    for (size_t i = 0; i < full_blocks; ++i) {
-        size_t start = offset + i * block_size;
-        result.resize(result.size() + block_size);
-        if (dir_ == cipher_dir::Encrypt)
-            aes_encrypt_blk(chunk.data() + start, result.data() + result.size() - block_size, rk, round_count);
-        else
-            aes_decrypt_blk(chunk.data() + start, result.data() + result.size() - block_size, rk, round_count);
-    }
-
-    // Buffer leftover
-    size_t leftover_start = offset + full_blocks * block_size;
-    if (leftover_start < chunk.size())
-        buf_ = chunk.subarr(leftover_start);
-
-    return result;
+    return stream_update<aes_ecb<K>>(chunk, buf_, key_, dir_, nullptr);
 }
 
 template<size_t K>
 scl2::bytearray aes_ecb<K>::stream_type::end() {
-    // PKCS7 padding on remaining buffer
-    uint8_t pad_len = static_cast<uint8_t>(block_size - buf_.size());
-    for (uint8_t i = 0; i < pad_len; ++i)
-        buf_.push_back(std::byte{pad_len});
-
-    scl2::bytearray result(block_size, std::byte{0});
-    std::byte rk[rk_count];
-    aes_key_expand(key_.data(), rk, key_size, round_count);
-    aes_encrypt_blk(buf_.data(), result.data(), rk, round_count);
-    buf_.clear();
-    return result;
+    return stream_end<aes_ecb<K>>(buf_, key_, dir_);
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-//  aes_cbc::stream_type
-// ═══════════════════════════════════════════════════════════════════════
 
 template<size_t K>
 aes_cbc<K>::stream_type::stream_type(const scl2::bytearray& key, cipher_dir dir)
@@ -375,86 +379,14 @@ aes_cbc<K>::stream_type::stream_type(const scl2::bytearray& key, cipher_dir dir)
 
 template<size_t K>
 scl2::bytearray aes_cbc<K>::stream_type::update(const scl2::bytearray& chunk) {
-    scl2::bytearray result;
-    std::byte rk[rk_count];
-    aes_key_expand(key_.data(), rk, key_size, round_count);
-
-    // Chain state (prev ciphertext block, init with IV)
-    std::byte chain[16];
-    std::memcpy(chain, key_.data() + key_size, 16);
-
-    // The accumulated buffer becomes part of the first block
-    if (!buf_.empty()) {
-        size_t need = block_size - buf_.size();
-        size_t take = std::min(need, chunk.size());
-        buf_.append(chunk.subarr(0, take));
-    }
-
-    // Process full blocks from buffer + chunk
-    // We need to work with the combined data
-    scl2::bytearray combined;
-    if (!buf_.empty()) {
-        if (buf_.size() < block_size) return {}; // still not full
-        combined = buf_;  // copy the full buffer
-        buf_.clear();
-    }
-
-    size_t offset = combined.empty() ? 0 : 0;
-    if (combined.empty() && chunk.size() < block_size) {
-        buf_ = chunk;
-        return {};
-    }
-
-    // Build processing buffer: combined (if any) + rest of chunk
-    scl2::bytearray proc;
-    if (!combined.empty()) proc = combined;
-    proc.append(chunk.subarr(proc.empty() ? 0 : block_size - (combined.size() - buf_.size())));
-
-    // Process full blocks
-    size_t full = proc.size() / block_size;
-    for (size_t i = 0; i < full; ++i) {
-        const std::byte* blk = proc.data() + i * block_size;
-        result.resize(result.size() + block_size);
-        if (dir_ == cipher_dir::Encrypt) {
-            std::byte xored[16];
-            for (int j = 0; j < 16; ++j) xored[j] = blk[j] ^ chain[j];
-            aes_encrypt_blk(xored, result.data() + result.size() - block_size, rk, round_count);
-            std::memcpy(chain, result.data() + result.size() - block_size, 16);
-        } else {
-            aes_decrypt_blk(blk, result.data() + result.size() - block_size, rk, round_count);
-            for (int j = 0; j < 16; ++j)
-                result.data()[result.size() - block_size + j] ^= chain[j];
-            std::memcpy(chain, blk, 16);
-        }
-    }
-
-    // Buffer leftover
-    size_t leftover = proc.size() % block_size;
-    if (leftover > 0)
-        buf_ = proc.subarr(full * block_size);
-
-    return result;
+    // The IV slot in this stream's private key copy carries the previous
+    // ciphertext block across updates and into the final one-shot operation.
+    return stream_update<aes_cbc<K>>(chunk, buf_, key_, dir_, key_.data() + key_size);
 }
 
 template<size_t K>
 scl2::bytearray aes_cbc<K>::stream_type::end() {
-    uint8_t pad_len = static_cast<uint8_t>(block_size - buf_.size());
-    for (uint8_t i = 0; i < pad_len; ++i)
-        buf_.push_back(std::byte{pad_len});
-
-    std::byte rk[rk_count];
-    aes_key_expand(key_.data(), rk, key_size, round_count);
-
-    // Get IV for chaining
-    std::byte chain[16];
-    std::memcpy(chain, key_.data() + key_size, 16);
-
-    scl2::bytearray result(block_size, std::byte{0});
-    std::byte xored[16];
-    for (int j = 0; j < 16; ++j) xored[j] = buf_.data()[j] ^ chain[j];
-    aes_encrypt_blk(xored, result.data(), rk, round_count);
-    buf_.clear();
-    return result;
+    return stream_end<aes_cbc<K>>(buf_, key_, dir_);
 }
 
 // ─── Explicit instantiations ────────────────────────────────────────────

@@ -146,7 +146,7 @@ Construct the cipher with a key, then call `encrypt`/`decrypt` without passing t
 
 AES itself cannot verify whether the decryption key matches the encryption key — decrypting with the wrong key simply produces garbage data.
 
-However, this implementation uses **PKCS7 padding**, which provides a weak form of verification: if the decryption key is incorrect, the padding bytes will almost certainly be invalid, and `decrypt()` will throw `std::invalid_argument`. A correct key will always produce valid padding.
+`decrypt()` throws `std::invalid_argument` for empty ciphertext or a length that is not a multiple of 16, and `std::runtime_error` for invalid PKCS7 padding. Valid padding alone cannot confirm the key or the integrity of the message.
 
 For stronger verification, use [HMAC](../doc/hmac.md) on the ciphertext:
 
@@ -161,7 +161,14 @@ auto tag = scl2::hmac<scl2::sha256>::compute(ct, auth_key);
 
 ## Streaming (Large Data)
 
-For files or large data that cannot fit in memory, use `stream_type`:
+Create one `stream_type` per message. Pass chunks of any size to `update()`,
+then call `end()` once. Concatenate all returned bytes in order, including the
+result of `end()`. Empty chunks have no effect. CBC maintains the chaining
+value across calls without modifying the caller's key or IV.
+
+Decryption holds back the last block for padding validation. A single-block
+ciphertext produces no plaintext until `end()`. If `end()` or `decrypt_stream()`
+throws, discard all output for the message, including bytes already written.
 
 ```cpp
 // Encrypt

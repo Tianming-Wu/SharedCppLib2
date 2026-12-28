@@ -9,7 +9,7 @@ Other languages: [English](README.md)
 [事件子系统](event/README.md) 默认关闭。使用 `-DSCL2_BUILD_EVENT=ON` 随库构建，或执行 `cmake -S event -B build/event-only` 独立构建。
 
 > [!NOTE]
-> 这个库是我许多项目的依赖项。您需要先安装此库才能使用那些项目，或者利用[自动依赖获取](doc/zh_CN/cmake/_autofetch.md)功能。
+> 这个库是我许多项目的依赖项。您需要先安装此库才能使用那些项目，或者利用[自动依赖获取](doc/zh_CN/cmake/autofetch.md)功能。
 
 > [!WARNING]
 > 如果您遇到一些奇怪的行为，请确保您正在使用正确的构建配置（Debug/Release）来构建库和您的项目。这是一个常见错误，即使在更新库之后，旧的错误仍然会出现，因为这个库被配置为同时保留 Debug 和 Release 的二进制文件（以便于开发）。
@@ -36,19 +36,21 @@ Other languages: [English](README.md)
 - **[`ansiio`](doc/zh_CN/ansi.md)** - ANSI 终端输出和格式化
 - **[`color`](doc/zh_CN/color.md)** - 颜色类型、常量和转换
 - **[`stringlist`](doc/zh_CN/stringlist.md)** - 增强型字符串操作，提供类似 Qt 的 API
+- **[arguments](doc/zh_CN/arguments.md)** - 声明式命令行解析，支持类型化选项、位置参数与嵌套子命令
+- **[i18n](doc/zh_CN/i18n.md)** - JSON 语言目录
+- **[`translation`](doc/zh_CN/translation.md)** - 内嵌 .lang 词表、延迟格式化和可选资源包
 - **[`aes`](doc/zh_CN/aes.md)** - AES 加密（128/192/256-bit，ECB/CBC）
 - **`base64`** - Base64 编码和解码工具
 - **[`bytearray`](doc/zh_CN/bytearray.md)** - 二进制数据管理和序列化
 - **[`sha256`](doc/zh_CN/sha256.md)** - SHA-256 加密哈希实现
 - **[`crc32`](doc/zh_CN/crc32.md)** - CRC-32 校验和实现
 - **[`hmac`](doc/zh_CN/hmac.md)** - 基于哈希提供者的 Header-only HMAC 实现
+- **[windigisign](include/windigisign.hpp)** - 验证 Windows 文件签名，获取签名者公钥指纹
 - **[`logt`](doc/zh_CN/logt.md)** - 高性能异步日志记录
 - **[`logc`](doc/zh_CN/logc.md)** - 为 logt 提供彩色控制台输出
 - **`indexer`** - 数据索引和搜索工具
-- **`bigint`** - 任意精度大整数运算
-- **`bigfloat`** - 任意精度大浮点数运算
 - **[`regexfilter`](doc/zh_CN/regexfilter.md)** - 基于正则表达式的黑名单/白名单过滤
-- **`atxsort`** - 通用排序算法
+- **[atxsort.hpp](include/atxsort.hpp)** - `scl2::sort` 命名空间下的排序算法
 - **[`ini`](doc/zh_CN/ini.md)** - INI 配置解析与写入库
 - **[`json`](doc/zh_CN/json.md)** - JSON 解析、操作和序列化（早期开发）
 - **[`yaml`](doc/zh_CN/yaml.md)** - YAML 1.2 解析器，支持流式读取（早期开发）
@@ -57,13 +59,21 @@ Other languages: [English](README.md)
 - **[`json2`](doc/zh_CN/json2.md)** - 无损 JSON：保留原文，改过之后写回去只有改动处不同（早期开发）
 - **[`settings`](doc/zh_CN/settings.md)** - 绑定到一个文件的设置对象：嵌套键、带类型的读取，JSON / TOML / INI / xkeydb 共用一个接口
 - **[`encoding`](doc/zh_CN/encoding.md)** - 编码边界：内部一律 UTF-8，只在边界上转换（路径、代码页、BOM、控制台）
+- **[filesystem](doc/zh_CN/abstractfs_catalog.md)** - 用 `list_directory()` 枚举本地目录和 Windows NTFS 索引
+- **[abstractfs](doc/zh_CN/abstractfs_catalog.md)** - 支持共享文件引用和 `.afs` 快照的虚拟目录，通过 `abstractfs_json` 导入和导出 JSON
 - **[`resourced`](doc/zh_CN/resourced.md)** - 具名资源与分层来源（二进制里的块、包文件、裸文件目录），对已在内存中的块零拷贝取用，Windows 上把字节直接变成窗口图标
 - **`platform`** - 跨平台工具和抽象层
 - **[`process`](doc/zh_CN/process.md)** - 子进程管理与管道标准流读写（参考 QProcess）
+- **[network](doc/zh_CN/network.md)** - 网络地址、域名解析、TCP 和 UDP
+- **[network_http](doc/zh_CN/http.md)** - HTTP 客户端和服务端，通过 `network_io` 传输文件
+- **[network_ws](doc/zh_CN/ws.md)** - 收发文本与二进制消息的 WebSocket 客户端
 - **[`unixsocket`](doc/zh_CN/unixsocket.md)** - 本地（AF_UNIX）套接字，仅限 POSIX
 - **[`pipe`](doc/zh_CN/pipe.md)** - 命名管道：一个服务端、多个客户端，仅限 Windows
 - **[`serial`](doc/zh_CN/serial.md)** - 串口作为一条流：线路参数、超时、调制解调器线，Windows 与 POSIX
 - **`xml`** - XML 解析和序列化库（开发中）（警告：虽然模块基本功能正常，但某些函数尚不安全，可能导致崩溃。）
+- **[framing](doc/framing.md)** - 按分隔符拆分串口等字节流中的消息（仅需头文件，英文文档）
+- **[xml2](doc/zh_CN/xml2.md)** - 保留原始文本的 XML 解析和编辑
+- **[event](event/README.md)** - 可选事件循环、排队信号、语言变更和 Windows 管道适配器
 - **[`bitmap`](doc/zh_CN/bitmap.md)** - 像素位图容器与绘制支持（BMP 读写）
 - **[`barcode`](doc/zh_CN/barcode.md)** - 一维条码编码器（Code 39、Code 128、EAN-13 / UPC-A / EAN-8，含护线）
 - **[`qrcode`](doc/zh_CN/qrcode.md)** - 二维码编码器（Reed-Solomon 纠错）
@@ -114,9 +124,20 @@ find_package(SharedCppLib2 REQUIRED)
 target_link_libraries(您的目标 SharedCppLib2::basic)
 ```
 
-**可用目标：** `sha256`, `crc32`, `basic`, `indexer`, `regexfilter`, `logt`, `logc`, `Base64`, `platform`, `arguments`, `ini`, `abstract`, `xml`, `debug`, `stream`, `console`, `keydb`, `types`, `condition`, `filesystem`, `datauri`, `json`, `network_core`, `network_dns`, `network_tcp`, `network_udp`, `network_http`, `network`, `api`, `memory_limits`, `hmac`, `logh`, `rerr`, `bits`, `cache`, `exexception`, `engineering`, `multindex`, `percentage`, `RAII`, `singleinst`, `structural_binding`, `typemask`, `xml2`, `json2`, `encoding`, `resourced`, `settings`
+使用下列安装目标时加上 `SharedCppLib2::` 前缀，名称区分大小写。
 
-上述列表可能不完整，以顶部列表为准。
+| 分类 | CMake 目标 |
+| --- | --- |
+| 基础与工具 | `basic`, `api`, `abstract`, `arguments`, `bits`, `cache`, `condition`, `console`, `debug`, `engineering`, `exexception`, `indexer`, `multindex`, `orderedmap`, `percentage`, `platform`, `RAII`, `regexfilter`, `rerr`, `singleinst`, `structural_binding`, `typemask`, `types`, `undostack` |
+| 文本、日志与本地化 | `encoding`, `i18n`, `translation`, `logc`, `logh`, `logt` |
+| 数据格式与存储 | `base64`, `datauri`, `ini`, `json`, `json2`, `keydb`, `memory_limits`, `settings`, `toml`, `uri`, `xkeydb`, `xml`, `xml2`, `yaml` |
+| 文件与进程 | `abstractfs`, `abstractfs_json`, `file`, `fileio`, `filesystem`, `perm`, `process`, `resourced` |
+| 网络与通信 | `network`, `network_core`, `network_dns`, `network_http`, `network_io`, `network_tcp`, `network_udp`, `network_ws`, `pipe`, `serial`, `unixsocket` |
+| 图像与压缩 | `barcode`, `bitmap`, `compression`, `png`, `qrcode`, `zlib` |
+| 哈希与加密 | `aes`, `crc32`, `hmac`, `sha1`, `sha256`, `sha512` |
+| 仅 Windows | `windigisign` |
+
+`pipe` 接口仅适用于 Windows，`unixsocket` 仅适用于 POSIX。可选的[事件子系统](event/README.md)使用 `scl2event::` 命名空间。
 
 ### 4. 代码示例
 ```cpp

@@ -145,7 +145,7 @@ scl2::bytearray decrypt(const scl2::bytearray& data) const;
 
 AES 本身无法验证解密密钥是否与加密密钥一致——使用错误密钥解密只会产生垃圾数据。
 
-不过，本实现使用了 **PKCS7 填充**，这提供了一种弱形式的验证：如果解密密钥错误，填充字节几乎肯定无效，`decrypt()` 将抛出 `std::invalid_argument`。正确的密钥总是会产生有效的填充。
+当密文为空或长度不是 16 的倍数时，`decrypt()` 抛出 `std::invalid_argument`。PKCS7 填充无效时抛出 `std::runtime_error`。仅凭填充有效无法确认密钥正确或消息完整。
 
 如需更强的验证，请对密文使用 [HMAC](../zh_CN/hmac.md)：
 
@@ -160,7 +160,12 @@ auto tag = scl2::hmac<scl2::sha256>::compute(ct, auth_key);
 
 ## 流式处理（大文件）
 
-对于无法一次性读入内存的大文件，使用 `stream_type`：
+每条消息创建一个 `stream_type` 实例。可以按任意大小分块调用 `update()`，最后调用一次 `end()`。
+按顺序拼接所有返回值，包括 `end()` 的结果。传入空块不会改变状态。CBC 会在各次调用间保留链接值，
+调用方传入的密钥和 IV 保持不变。
+
+解密时会保留最后一块用于校验填充。如果密文只有一块，直到 `end()` 才会返回明文。
+如果 `end()` 或 `decrypt_stream()` 抛出异常，应丢弃整条消息的输出，包括此前已经写出的字节。
 
 ```cpp
 // 加密

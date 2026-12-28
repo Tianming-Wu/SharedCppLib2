@@ -146,6 +146,7 @@ target_link_libraries(toml PUBLIC orderedmap)
 add_library(settings STATIC src/settings.cpp)
 target_link_libraries(settings PUBLIC json2 toml ini xkeydb)
 add_library(i18n STATIC src/i18n.cpp)
+add_library(translation STATIC src/translation.cpp src/translation_lang.cpp)
 add_library(yaml STATIC src/yaml.cpp)
 add_library(bitmap STATIC src/bitmap.cpp)
 add_library(qrcode STATIC src/qrcode.cpp)
@@ -158,6 +159,11 @@ add_library(png STATIC src/png.cpp)
 add_library(xkeydb STATIC src/xkeydb.cpp)
 
 add_library(fileio STATIC src/fileio.cpp)
+
+add_library(abstractfs STATIC src/abstractfs_catalog.cpp)
+target_link_libraries(abstractfs PUBLIC filesystem basic PRIVATE fileio encoding crc32)
+add_library(abstractfs_json STATIC src/abstractfs_json.cpp)
+target_link_libraries(abstractfs_json PUBLIC abstractfs PRIVATE json2)
 add_library(file STATIC src/file.cpp)
 # resourced 是资源查找模块：容器 ResourcePack 的目录是有序 map，orderedmap 是 header-only 的独立模块，
 # 所以这里公开依赖它。Windows 上还有“字节变成平台对象”的一部分（图标 / 光标），要 user32 与 gdi32。
@@ -296,8 +302,8 @@ target_compile_definitions(json PUBLIC
 set(TARGET_LIST
     sha256 sha512 sha1 crc32 basic indexer regexfilter
     logt logc platform perm process arguments ini abstract xml xml2 json2 encoding debug
-    console aes keydb types condition filesystem datauri json toml i18n yaml settings
-    fileio file resourced uri pipe serial
+    console aes keydb types condition filesystem datauri json toml i18n translation yaml settings
+    fileio file resourced uri pipe serial abstractfs abstractfs_json
     network_core network_dns network_tcp network_udp network_http network_io network_ws
     bitmap qrcode barcode zlib png xkeydb
 )

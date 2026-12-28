@@ -16,7 +16,7 @@
         if (auto ico = res.view("app.ico"))
             scl2::set_window_icon(hwnd, scl2::to_hicon(*ico));
 
-    Later mounts are searched first, so a directory mounted last overrides everything the program
+    By default later mounts are searched first, so a directory mounted last overrides resources the program
     shipped with — that is the arrangement a language pack or a development override wants.
 
     Four kinds of source, matching ResourceType:
@@ -62,6 +62,7 @@
 #include <optional>
 #include <ostream>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -101,6 +102,7 @@ struct ResourceInfo {
     ResourceType type = ResourceType::Null;  // how that source keeps its bytes
     std::uint64_t offset = 0;                // where the data starts inside its container
     std::uint64_t size = 0;                  // how long it is
+    bool overridable = true;
 };
 
 /// @brief A container of named resources, owned.
@@ -178,8 +180,7 @@ private:
 ///
 /// This is the reader for a blob that is already in the binary — a generated array, a payload
 /// appended to the executable, a mapped file. The bytes handed out point into the blob, so the blob
-/// must outlive the view and must not move. Like bytearray_view, the class refuses to be built from
-/// a temporary.
+/// must outlive the view and must not move. Do not pass a temporary owning buffer through the span.
 class ResourceView {
 public:
     ResourceView() = default;
@@ -210,6 +211,11 @@ private:
     std::span<const std::byte> blob_{};
     std::vector<ResourceInfo> catalog_;    // in pack order
     std::vector<std::uint32_t> by_name_;   // positions in catalog_, ordered by name
+};
+
+/// Application policy, deliberately never deserialized from a resource pack.
+struct ResourceMountOptions {
+    std::vector<std::string_view> protected_names; // copied into the mount before returning
 };
 
 /// @brief A list of mounted sources, searched from the last mounted to the first.
@@ -246,7 +252,7 @@ public:
     /// @return false when the file cannot be read as a pack, or the source name is taken.
     si_static_access(mount_pack_file, _mount_pack_file)
 
-    /// @brief Remove a mounted source, and everything it was answering for.
+    /// @brief Remove an unprotected source. Protected mounts live until clear() or destruction.
     si_static_access(unmount, _unmount)
 
     /// @brief Remove every mounted source.
@@ -277,10 +283,10 @@ protected:
     // The per-instance work behind the names above. A caller that holds its own manager and wants
     // to reach it without going through the registry derives from this class.
 
-    bool _mount(std::string_view source, ResourcePack pack);
+    bool _mount(std::string_view source, ResourcePack pack, ResourceMountOptions options = {});
 
     /// @param view Has to keep pointing at live, unmoved memory for as long as it stays mounted.
-    bool _mount(std::string_view source, ResourceView view);
+    bool _mount(std::string_view source, ResourceView view, ResourceMountOptions options = {});
 
     bool _mount_directory(std::string_view source, const std::filesystem::path& directory,
                           bool recursive = true);
@@ -318,9 +324,12 @@ private:
         scl2::string name;
         ResourceType type = ResourceType::Null;
         source_body body;
+        std::set<std::string, std::less<>> protected_names{};
     };
 
-    /// @brief The last mounted source holding the name, or nullptr.
+    bool mount_memory(std::string_view source, source_body body, ResourceMountOptions options);
+    const source_type* protected_source(std::string_view name) const;
+    /// Protected names resolve before normal reverse-order lookup.
     const source_type* find_source(std::string_view name) const;
 
     static bool holds(const source_body& body, std::string_view name);
@@ -356,9 +365,12 @@ bool has_manager() noexcept;
 ///               searched.
 /// @return false when the bytes are not a pack, or the source name is taken.
 bool mount_builtin(std::span<const std::byte> pack, std::string_view source = "builtin");
+bool mount_builtin(std::span<const std::byte> pack, std::string_view source, ResourceMountOptions options);
 
 bool mount(std::string_view source, ResourcePack pack);
+bool mount(std::string_view source, ResourcePack pack, ResourceMountOptions options);
 bool mount(std::string_view source, ResourceView view);
+bool mount(std::string_view source, ResourceView view, ResourceMountOptions options);
 bool mount_directory(std::string_view source, const std::filesystem::path& directory,
                      bool recursive = true);
 bool mount_pack_file(std::string_view source, const std::filesystem::path& file);

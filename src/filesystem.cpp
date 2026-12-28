@@ -8,6 +8,21 @@
 
 namespace scl2::filesystem {
 
+directory_listing list_directory(const path& directory)
+{
+    std::vector<directory_item> result;
+    std::error_code ec;
+    std::filesystem::directory_iterator it(directory, ec), end;
+    while (!ec && it != end) {
+        const auto status = it->symlink_status(ec);
+        if (ec) break;
+        result.push_back({it->path().filename(), status.type()});
+        it.increment(ec);
+    }
+    if (ec) return std::unexpected(ec);
+    return result;
+}
+
 #ifdef __cpp_lib_generator
 std::generator<path> fast_directory_iterator()
 {
@@ -360,9 +375,14 @@ bool ntfs_frn_index::build(const char* image_path)
 
 bool ntfs_frn_index::build(ntfs& volume)
 {
+    return build(volume.fast_iterator(), volume.usnjdata.NextUsn);
+}
+
+bool ntfs_frn_index::build(std::generator<ntfs_file_entry> records, USN next_usn)
+{
     clear();
 
-    for (auto&& e : volume.fast_iterator()) {
+    for (auto&& e : records) {
         ntfs_index_entry node;
         node.FileReferenceNumber = e.FileReferenceNumber;
         node.ParentFileReferenceNumber = e.ParentFileReferenceNumber;
@@ -376,8 +396,8 @@ bool ntfs_frn_index::build(ntfs& volume)
         }
     }
 
-    if (volume.usnjdata.NextUsn > m_last_usn) {
-        m_last_usn = volume.usnjdata.NextUsn;
+    if (next_usn > m_last_usn) {
+        m_last_usn = next_usn;
     }
 
     return true;
@@ -464,6 +484,25 @@ const ntfs_index_entry* ntfs_frn_index::find(DWORDLONG frn) const
         return nullptr;
     }
     return &it->second;
+}
+
+directory_listing list_directory(const ntfs_frn_index& index, DWORDLONG parent)
+{
+    const auto* node = index.find(parent);
+    if (!node) return std::unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
+    if (!(node->FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return std::unexpected(std::make_error_code(std::errc::not_a_directory));
+
+    std::vector<directory_item> result;
+    using kind = std::filesystem::file_type;
+    for (const auto& [frn, entry] : index.m_index) {
+        if (frn == parent || entry.ParentFileReferenceNumber != parent) continue;
+        // Attributes alone do not tell a junction from other reparse points.
+        const auto type = (entry.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? kind::unknown :
+                          (entry.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? kind::directory : kind::regular;
+        result.push_back({entry.FileName, type, frn});
+    }
+    return result;
 }
 
 size_t ntfs_frn_index::query_name_contains(std::wstring_view keyword, std::vector<DWORDLONG>& out, size_t max_results) const

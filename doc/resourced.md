@@ -67,6 +67,36 @@ if (const auto bytes = res.view(myapp_resources::k_app_ico))
     scl2::set_window_icon(hwnd, scl2::to_hicon(*bytes, 32, 32));
 ```
 
+## Protecting selected names
+
+By default later sources win. Supply exact names when mounting trusted memory.
+
+```cpp
+scl2::ResourceManager manager;
+if (!scl2::res::mount_builtin(app::resources(), "builtin",
+        {.protected_names = {app::k_policy_json, app::k_boot_lua}}))
+    throw std::runtime_error("Cannot mount required application resources");
+
+scl2::res::mount_pack_file("theme", "theme.pack");
+scl2::res::mount_directory("user", "overrides");
+```
+
+The application owns the policy. Pack v1 contains no permission bits. Only application code can
+supply the list to `res::mount_builtin` or `res::mount` with an owned pack or borrowed view.
+The strings must live through the mount call. The mount copies the names. Keep borrowed bytes
+alive and immutable. Use static embedded data or an owned pack for protected content.
+
+If a listed name is absent or already protected, the entire mount fails. Check the result before
+accepting overrides. Lookup considers the protected source first, even if another source was
+mounted earlier. `info(name)->overridable` reports the policy. Names are exact, case-sensitive
+keys, with no wildcard or filesystem alias expansion. A protected source refuses `unmount`.
+An explicit `ResourceManager::clear()` resets the entire registry, including its policy.
+
+For directories, `recursive=false` excludes nested paths from lookup and enumeration. File packs
+use absolute paths and are checked for complete payload extents at mount. A subsequent short read
+fails without falling through to another source. Remount after replacing a file pack.
+`resgen` sorts UTF-8 paths and reports both paths if generated identifiers collide.
+
 ## Models
 
 ### Sources
