@@ -605,6 +605,52 @@ public:
         return result;
     }
 
+    partial_fractions apart(const S& e, const S& x) {
+        auto [n, d] = parse(e, x, false);
+        auto g = monic_gcd(n, d);
+        n = exact_divide(std::move(n), g);
+        d = exact_divide(std::move(d), g);
+        auto scale = leading(d);
+        normalize(n, scale);
+        normalize(d, scale);
+        P polynomial;
+        divide(n, d, &polynomial);
+        partial_fractions result;
+        result.polynomial = rebuild(polynomial, x);
+        auto factors = d;
+        split(factors, [&](Q root, int64_t order) {
+            if (static_cast<uint64_t>(order) > remaining)
+                throw std::length_error("apart: pole order exceeds work budget");
+            auto divisor = linear(root);
+            auto other = d;
+            for (int64_t j = 0; j < order; ++j)
+                other = exact_divide(std::move(other), divisor);
+            // D = (x-r)^k H. Subtract N(r)/H(r) times H before peeling off x-r.
+            P h = other;
+            divide(h, divisor);
+            for (auto k = order; k > 0; --k) {
+                P residue = n;
+                divide(residue, divisor);
+                Q c = coeff(residue, 0) / coeff(h, 0);
+                if (c != 0) {
+                    check_terms(result.poles.size() + 1);
+                    result.poles.push_back({c, root, k});
+                    charge(1, other.size());
+                    for (const auto& [i, a] : other) {
+                        Q v = coeff(n, i) - c * *a.exact_value();
+                        if (v == 0) n.erase(i);
+                        else n.insert_or_assign(i, S(v));
+                        check_terms(n.size());
+                    }
+                }
+                n = exact_divide(std::move(n), divisor);
+            }
+            d = std::move(other);
+        });
+        result.remainder = {x, rebuild(n, x), rebuild(d, x), conditions(x)};
+        return result;
+    }
+
     real_solutions solve(const S& e, const S& x) {
         auto p = parse(e, x, true).n;
         real_solutions result;
@@ -666,6 +712,24 @@ Q rational_form::at(Q point) const {
     return value(numerator) / value(denominator);
 }
 
+S partial_fractions::expression() const {
+    S result = polynomial;
+    for (const auto& [c, r, k] : poles) {
+        S base = r == 0 ? remainder.variable : remainder.variable - S(r);
+        result = result + S(c) / (k == 1 ? base : S::power(base, k));
+    }
+    if (!zero(remainder.numerator)) result = result + remainder.expression();
+    return result.run();
+}
+
+Q partial_fractions::at(Q point) const {
+    Q result = remainder.at(point);
+    result = result + polynomial.substitute(remainder.variable, S(point)).run().exact_value().value();
+    for (const auto& [c, r, k] : poles) result = result + c / (point - r).pow(k);
+    return result;
+}
+
+partial_fractions context::apart(const S& e, const S& x) const { return algebra(*this).apart(e, x); }
 rational_form context::together(const S& e, const S& x) const { return algebra(*this).form(e, x, false); }
 rational_form context::cancel(const S& e, const S& x) const { return algebra(*this).form(e, x, true); }
 S context::factor(const S& e, const S& x) const { return algebra(*this).factor(e, x); }

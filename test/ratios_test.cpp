@@ -17,6 +17,21 @@ static void fails(F f) {
 int main() {
     context ctx;
     const auto x = S::variable("x");
+    for (auto input : {"0", "x^2+1", "1/(x^2-1)", "(2x+1)/(x-2)^3",
+                       "(x^4+2)/(2x(x+1)^2)", "1/((x-1)(x^2+1))", "1/x^3+2/x"}) {
+        auto e = parse_latex(input);
+        auto a = ctx.apart(e, x);
+        assert(ctx.cancel(a.expression() - e, x).numerator.exact_value() == 0);
+        for (Q t : {Q(-3), Q(1,2), Q(3)}) assert(a.at(t) == ctx.together(e, x).at(t));
+    }
+    auto pole = ctx.apart(parse_latex("(2x+1)/(x-2)^3"), x);
+    assert(pole.poles.size() == 2 && pole.poles[0].root == 2);
+    assert(pole.poles[0].order == 3 && pole.poles[0].coefficient == 5);
+    assert(pole.poles[1].order == 2 && pole.poles[1].coefficient == 2);
+    auto hole = ctx.apart(parse_latex("(x^2-1)/(x-1)"), x);
+    assert(hole.poles.empty() && hole.at(2) == 3);
+    fails<std::domain_error>([&] { hole.at(1); });
+    fails<std::length_error>([&] { ctx.apart(parse_latex("1/x^{1000000}"), x); });
     auto together = ctx.together(parse_latex("1/x+1/(x+1)"), x);
     assert(together.numerator.run().structurally_equal(parse_latex("2x+1").run()));
     assert(together.denominator.run().structurally_equal(parse_latex("x^2+x").run()));

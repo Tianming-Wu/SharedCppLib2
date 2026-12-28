@@ -286,6 +286,19 @@ struct rational_form {
     num::rational64 at(num::rational64 point) const; // checks the original domain
 };
 
+struct pole_term {
+    num::rational64 coefficient, root;
+    int64_t order; // coefficient / (x - root)^order
+};
+
+struct partial_fractions {
+    symobject polynomial;
+    std::vector<pole_term> poles;
+    rational_form remainder; // includes all original exclusions, even for zero remainder
+    symobject expression() const; // bare sum without side conditions
+    num::rational64 at(num::rational64 point) const;
+};
+
 enum class solution_kind { finite, all_in_domain, unresolved };
 struct real_solutions {
     solution_kind kind = solution_kind::finite;
@@ -322,6 +335,8 @@ public:
     // Univariate exact arithmetic. Pass the original expression to preserve exclusions.
     rational_form together(const symobject& expr, const symobject& variable) const;
     rational_form cancel(const symobject& expr, const symobject& variable) const;
+    // Split rational linear poles, retaining any unsplit proper fraction.
+    partial_fractions apart(const symobject& expr, const symobject& variable) const;
     // Extract rational linear factors and retain the remaining polynomial.
     symobject factor(const symobject& expr, const symobject& variable) const;
     // Accepts lhs = rhs or a single expression interpreted as expr = 0.
