@@ -128,6 +128,82 @@ class integrator {
         return c * S(sign) * S::function(name, f.args);
     }
 
+    using Q = num::rational64;
+
+    // The exclusions include removable holes from the original input.
+    bool regular(const rational_form& form, Q a, Q b) const {
+        if (b < a) std::swap(a, b);
+        for (const auto& condition : form.nonzero) {
+            auto roots = ctx.solve_real(condition, x);
+            if (roots.kind != solution_kind::finite) return false;
+            for (const auto& root : roots.roots) {
+                auto r = root.exact_value();
+                if (!r || (a <= *r && *r <= b)) return false;
+            }
+        }
+        return true;
+    }
+
+    // A proper fraction over a monic positive quadratic. Split off D'/D,
+    // then complete the square for the remaining constant numerator.
+    std::optional<S> quadratic(const rational_form& form) const {
+        auto d = ctx.coefficients(form.denominator, x);
+        if (d.empty() || d.begin()->first != 2) return {};
+        auto n = ctx.coefficients(form.numerator, x);
+        auto coeff = [](const polynomial_coefficients& p, int k) {
+            return p.contains(k) ? p.at(k).exact_value().value() : Q(0);
+        };
+        Q h = coeff(d, 1) / 2;
+        Q delta = coeff(d, 0) - h * h;
+        if (delta <= 0) return {};
+        Q c = coeff(n, 1) / 2, r = coeff(n, 0) - 2 * c * h;
+        S result = 0;
+        if (c != 0) result = S(c) * S::function("ln", {form.denominator});
+        if (r != 0) {
+            S scale = ctx.simplify(S::function("sqrt", {delta}));
+            result = result + (S(r) / scale) * S::function("arctan", {(x + S(h)) / scale});
+        }
+        return result;
+    }
+
+    std::optional<S> rational(const S& e, const S* lo, const S* hi) {
+        try {
+            auto f = ctx.apart(e, x);
+            if (lo && !f.remainder.nonzero.empty()) {
+                auto a = ctx.simplify(*lo).exact_value(), b = ctx.simplify(*hi).exact_value();
+                if (!a || !b || !regular(f.remainder, *a, *b)) return {};
+            }
+            auto poly_part = primitive(f.polynomial);
+            if (!poly_part) return {};
+            std::vector<S> terms{*poly_part};
+            const auto& v = get<var_node>(x);
+            bool positive = !v.subscript && ctx.positive_.contains(v.name);
+            bool real = lo || positive || (!v.subscript && ctx.real_.contains(v.name));
+            for (const auto& [c, root, k] : f.poles) {
+                S base = root == 0 ? x : x - S(root);
+                if (k == 1) {
+                    if (!real) return {};
+                    if (!positive || root > 0) base = S::function("abs", {base});
+                    terms.push_back(S(c) * S::function("ln", {base}));
+                } else {
+                    terms.push_back(S(c / (1 - k)) / (k == 2 ? base : S::power(base, k - 1)));
+                }
+            }
+            if (f.remainder.numerator.exact_value() != 0) {
+                auto rest = quadratic(f.remainder);
+                if (!rest) return {};
+                terms.push_back(*rest);
+            }
+            return ctx.simplify(S::make_addition(std::move(terms)));
+        } catch (const std::domain_error&) {
+            return {};
+        } catch (const std::overflow_error&) {
+            return {};
+        } catch (const std::length_error&) {
+            return {};
+        }
+    }
+
     std::optional<S> primitive(const S& e) {
         if (!e.contains_variable(x, ctx.config.max_depth)) return e * x;
         if (e.symtype() == type::add) {
@@ -185,8 +261,10 @@ public:
 
     S run(const S& e, const S* lo = nullptr, const S* hi = nullptr) {
         auto formal = lo ? S::integral(e, x, *lo, *hi) : S::integral(e, x);
-        if (lo && !entire(ctx.has_bodies_ ? ctx.expand_calls(e) : e, 0)) return formal;
-        auto a = primitive(ctx.simplify(e));
+        std::optional<S> a;
+        if (!lo || entire(ctx.has_bodies_ ? ctx.expand_calls(e) : e, 0))
+            a = primitive(ctx.simplify(e));
+        if (!a) a = rational(e, lo, hi);
         if (!a) return formal;
         auto F = ctx.simplify(*a);
         if (!lo) return F;

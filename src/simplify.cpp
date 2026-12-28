@@ -359,6 +359,14 @@ class simplifier {
                 if (auto value = angle(f.name, args.front())) return *value;
             if ((f.name == "ln" || f.name == "log") && args.front().structurally_equal(constants::e))
                 return 1;
+            if (f.name == "abs") {
+                if (auto q = args.front().exact_value()) return *q < 0 ? -*q : *q;
+            }
+            if (f.name == "arctan") {
+                if (is(args.front(), 0)) return 0;
+                if (is(args.front(), 1) || is(args.front(), -1))
+                    return expr(rational(integer(args.front()), 4)) * constants::pi;
+            }
             if (f.name == "exp" && is(args.front(), 1)) return constants::e;
             if (f.name == "sqrt") return root(std::move(args.front()));
             if (is(args.front(), 0)) {

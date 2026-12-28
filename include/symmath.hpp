@@ -117,6 +117,8 @@ public:
     // One primitive without an arbitrary additive constant, or a formal integral.
     // Integration by parts handles P(x) times exp, sin, cos, sinh or cosh of ax+b
     // for nonzero rational a. Excess terms or coefficient overflow keep the integral formal.
+    // For real simple poles, assume_real enables ln|x-r|. Definite rational integrals
+    // require the original exclusions to be verified on the closed interval.
     symobject integrate(const symobject& variable) const;
     symobject integrate(const symobject& variable, const symobject& lower, const symobject& upper) const;
     // Pure construction, including for LaTeX input. Bounds must be supplied as a pair.

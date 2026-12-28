@@ -53,6 +53,28 @@ int main() {
     assert(parse_latex(R"(\int_0^1{\int_0^x{y}dy}dx)").run().symtype() == type::integral);
     try { S::integral(x, x, 0); assert(false); } catch (const std::invalid_argument&) {}
     try { x.integrate(2); assert(false); } catch (const std::invalid_argument&) {}
+    context real;
+    real.assume_real("x");
+    for (auto input : {"1/x", "1/(2x-3)", "(x+2)/(x-1)^3", "1/(x^2-1)",
+                       "(x^3+1)/(x^2+1)", "1/((x-1)(x^2+1))", "(2x+5)/(x^2+2x+5)"}) {
+        auto e = parse_latex(input);
+        auto F = real.integrate(e, x);
+        std::cout << input << " -> " << latex_printer::render(F) << std::endl;
+        assert(F.symtype() != type::integral);
+        assert(real.simplify(parse_latex(latex_printer::render(F))).structurally_equal(F));
+        assert(real.cancel(real.differentiate(F, x) - e, x).numerator.exact_value() == 0);
+    }
+    auto reciprocal = S(1)/x;
+    auto ln2 = parse_latex(R"(\ln(2))");
+    assert(reciprocal.integrate(x, 1, 2).structurally_equal(ln2));
+    assert(reciprocal.integrate(x, -1, -2).structurally_equal(ln2));
+    assert(reciprocal.integrate(x, 0, 2).symtype() == type::integral);
+    assert(reciprocal.integrate(x, -2, 0).symtype() == type::integral);
+    assert(parse_latex("1/(x-1)^2").integrate(x, 0, 2).symtype() == type::integral);
+    assert(parse_latex("(x^2-1)/(x-1)").integrate(x, 0, 2).symtype() == type::integral);
+    assert(parse_latex("1/x^2").integrate(x, 1, 2).exact_value() == scl2::num::rational64(1,2));
+    assert(parse_latex("1/(1+x^2)").integrate(x, -1, 1).structurally_equal((constants::pi/2).run()));
+    assert(parse_latex("1/(x^2-2)").integrate(x, 0, 2).symtype() == type::integral);
     ctx.assume_positive("x");
     assert(ctx.integrate(S(1)/x, x).structurally_equal(parse_latex(R"(\ln(x))")));
     assert(ctx.integrate(S(1)/x, x, -1, 1).symtype() == type::integral);

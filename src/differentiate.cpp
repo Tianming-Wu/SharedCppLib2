@@ -110,6 +110,23 @@ class differentiator {
             }
             if (f.subscript || f.superscript || (sig && sig->binds_variable) ||
                 f.name == "eq" || f.name == "to") return formal(call);
+            // On real intervals away from zeros, d ln|p| = p'/p.
+            if (f.name == "ln" && f.args.size() == 1 && f.args[0].symtype() == type::function) {
+                const auto& inner = get<function_node>(f.args[0]);
+                const auto& v = get<var_node>(variable);
+                if (inner.name == "abs" && inner.args.size() == 1 && !inner.subscript && !inner.superscript
+                    && !v.subscript && (ctx.real_.contains(v.name) || ctx.positive_.contains(v.name))) {
+                    const auto& p = inner.args.front();
+                    try {
+                        auto coefficients = ctx.coefficients(p, variable);
+                        bool real = true;
+                        for (const auto& [k, c] : coefficients) real &= c.exact_value().has_value();
+                        if (real) return visit(p, depth + 1) / p;
+                    } catch (const std::domain_error&) {
+                        // Keep the ordinary chain rule for non-polynomial arguments.
+                    }
+                }
+            }
             if (f.name == "abs") {
                 const auto& u = f.args.front();
                 if (u.symtype() == type::variable) {
