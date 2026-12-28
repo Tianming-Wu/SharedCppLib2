@@ -30,6 +30,10 @@
 
 #include <version>
 #include <filesystem>
+#include <expected>
+#include <cstdint>
+#include <optional>
+#include <system_error>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -51,6 +55,17 @@
 namespace scl2::filesystem {
 
 using path = std::filesystem::path;
+
+// One level, no implicit recursion or link traversal. IDs, when present, belong
+// to the source (e.g. an NTFS volume), never to a process-wide namespace.
+struct directory_item {
+    path name;
+    std::filesystem::file_type type;
+    std::optional<std::uint64_t> id{};
+};
+using directory_listing = std::expected<std::vector<directory_item>, std::error_code>;
+
+directory_listing list_directory(const path& directory);
 
 #ifdef __cpp_lib_generator
     std::generator<path> fast_directory_iterator();
@@ -119,6 +134,8 @@ class ntfs_frn_index {
 public:
     bool build(const char* image_path);
     bool build(ntfs& volume);
+    // Replay records captured from the same volume with their journal checkpoint.
+    bool build(std::generator<ntfs_file_entry> records, USN next_usn);
     bool update_incremental(const char* image_path);
     bool update_incremental(ntfs& volume);
 
@@ -137,6 +154,7 @@ public:
     std::wstring rebuild_full_path(DWORDLONG start_frn, std::wstring_view volume_root) const;
 
 private:
+    friend directory_listing list_directory(const ntfs_frn_index&, DWORDLONG);
     void upsert_entry(const ntfs_index_entry& entry);
     void erase_entry(DWORDLONG frn);
 
@@ -145,6 +163,9 @@ private:
     size_t m_dir_count = 0;
     USN m_last_usn = 0;
 };
+
+// The index is keyed by FRN, so a single directory query scans the snapshot.
+directory_listing list_directory(const ntfs_frn_index& index, DWORDLONG parent);
 
 std::wstring ntfs_image_to_volume_root(const char* image_path);
 
