@@ -124,6 +124,8 @@ public:
     // Pure construction, including for LaTeX input. Bounds must be supplied as a pair.
     static symobject integral(symobject body, symobject variable,
                               std::optional<symobject> lower = {}, std::optional<symobject> upper = {});
+    // Polynomial through degree in (variable-center). Requires rational64 coefficients.
+    symobject taylor(const symobject& variable, size_t degree, num::rational64 center = 0) const;
     // Expand scalar sums/products and positive integer powers. Functions stay opaque.
     symobject expand() const;
     // Collect in descending powers. Throws domain_error for a non-polynomial in variable.
@@ -209,6 +211,7 @@ private:
     friend class simplifier;
     friend class differentiator;
     friend class integrator;
+    friend class taylor_builder;
     friend class rewriter;
     friend class algebra;
     bool contains_variable(const symobject& variable, int budget) const;
@@ -323,6 +326,14 @@ public:
     symobject integrate(const symobject& expr, const symobject& variable) const;
     symobject integrate(const symobject& expr, const symobject& variable,
                         const symobject& lower, const symobject& upper) const;
+
+    // Coefficients in ascending powers of (variable-center), including zeros.
+    // Unsupported expressions or singular centers throw domain_error. The degree
+    // is inclusive, max_terms bounds degree+1 and max_products bounds series work.
+    std::vector<num::rational64> taylor_coefficients(const symobject& expr, const symobject& variable,
+                                                     size_t degree, num::rational64 center = 0) const;
+    symobject taylor(const symobject& expr, const symobject& variable,
+                     size_t degree, num::rational64 center = 0) const;
 
     symobject expand(const symobject& expr) const;
     symobject collect(const symobject& expr, const symobject& variable) const;
