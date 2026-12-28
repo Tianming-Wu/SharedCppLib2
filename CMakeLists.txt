@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # endif()
 
 project(SharedCppLib2
-    VERSION 3.9.1
+    VERSION 4.0.0
     LANGUAGES CXX
 )
 
