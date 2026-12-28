@@ -34,10 +34,13 @@ scl2_add_test(encoding encoding basic platform)
 scl2_add_test(enum basic)
 scl2_add_test(fileio fileio)
 scl2_add_test(filesystem filesystem)
+scl2_add_test(resourced resourced)
 set_tests_properties(scl2.filesystem PROPERTIES SKIP_RETURN_CODE 77)
 scl2_add_test(hmac hmac sha256)
 scl2_add_test(translation translation)
 if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME scl2.resgen COMMAND ${CMAKE_COMMAND}
+        "-DTOOL=$<TARGET_FILE:resgen>" -P "${CMAKE_CURRENT_SOURCE_DIR}/resgen_test.cmake")
     set(lang_dir "${CMAKE_CURRENT_SOURCE_DIR}/lang")
     set(lang_out "${CMAKE_CURRENT_BINARY_DIR}/languages")
     add_custom_command(

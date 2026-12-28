@@ -82,38 +82,21 @@ std::uint64_t get_u64(std::istream& in) {
     return value;
 }
 
-// ── Little-endian, over a blob ───────────────────────────────────────────
-
-std::uint8_t at(const std::byte* p) { return std::to_integer<std::uint8_t>(p[0]); }
-
-std::uint32_t blob_u32(const std::byte* p) {
-    return static_cast<std::uint32_t>(at(p))
-         | (static_cast<std::uint32_t>(at(p + 1)) << 8)
-         | (static_cast<std::uint32_t>(at(p + 2)) << 16)
-         | (static_cast<std::uint32_t>(at(p + 3)) << 24);
-}
-
-std::uint64_t blob_u64(const std::byte* p) {
-    std::uint64_t value = 0;
-    for (int i = 7; i >= 0; --i) value = (value << 8) | at(p + i);
-    return value;
-}
-
 // ── Directory sources ────────────────────────────────────────────────────
 
 // A name asked of a directory source has to stay inside it. Without this, "..\\..\\x" would read
 // any file on the machine through a resource name, which is not a resource lookup any more.
 bool join_within(const std::filesystem::path& root, std::string_view name,
-                 std::filesystem::path& out) {
-    if (name.empty()) return false;
+                 std::filesystem::path& out, bool recursive) {
+    if (name.empty() || name.find('\0') != name.npos) return false;
 
-    const std::filesystem::path relative{ std::string(name) };
+    const std::filesystem::path relative{ std::u8string(name.begin(), name.end()) };
+    if (!recursive && relative.has_parent_path()) return false;
     if (relative.is_absolute()) return false;
     if (relative.has_root_name() || relative.has_root_directory()) return false;
 
     for (const auto& part : relative) {
-        const std::string text = part.string();
-        if (text.empty() || text == "." || text == "..") return false;
+        if (part.empty() || part == "." || part == "..") return false;
     }
 
     out = root / relative;
@@ -129,7 +112,8 @@ std::vector<scl2::string> scan_directory(const std::filesystem::path& root, bool
     auto add = [&](const std::filesystem::directory_entry& entry) {
         if (!entry.is_regular_file(ec) || ec) return;
         // Names use forward slashes, so a pack written on one platform reads the same on another.
-        names.push_back(entry.path().lexically_relative(root).generic_string());
+        const auto utf8 = entry.path().lexically_relative(root).generic_u8string();
+        names.emplace_back(reinterpret_cast<const char*>(utf8.data()), utf8.size());
     };
 
     if (recursive) {
@@ -150,26 +134,20 @@ std::vector<scl2::string> scan_directory(const std::filesystem::path& root, bool
 // Open, seek, read, close — one call, one handle. Opening per call is what makes a source built on
 // this thread-safe without a lock: there is no cursor to share.
 //
-// Fewer bytes than asked for come back when the file ends early, which is a signal the caller
-// uses; nothing here treats a short read as an error.
 std::optional<scl2::bytearray> read_file_range(const std::filesystem::path& path,
-                                               std::uint64_t offset, std::size_t length)
+                                               std::uint64_t offset, std::uint64_t length)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return std::nullopt;
-
-    if (offset > 0) {
-        in.seekg(static_cast<std::streamoff>(offset));
-        if (!in) return std::nullopt;
-    }
-
-    scl2::bytearray data(length);
-    if (length) {
-        in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(length));
-        const std::streamsize got = in.gcount();
-        if (got < 0) return std::nullopt;
-        data.resize(static_cast<std::size_t>(got));
-    }
+    const std::streamoff end = in.tellg();
+    if (end < 0 || offset > static_cast<std::uint64_t>(end) ||
+        length > static_cast<std::uint64_t>(end) - offset ||
+        length > std::numeric_limits<std::size_t>::max() ||
+        length > std::numeric_limits<std::streamsize>::max()) return std::nullopt;
+    if (!in.seekg(static_cast<std::streamoff>(offset))) return std::nullopt;
+    scl2::bytearray data(static_cast<std::size_t>(length));
+    if (length && !in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(length)))
+        return std::nullopt;
     return data;
 }
 
@@ -202,37 +180,50 @@ const ResourceInfo* find_in(const std::vector<ResourceInfo>& catalog,
     return std::string_view(entry.name) == name ? &entry : nullptr;
 }
 
-// Parse a directory out of the bytes that follow the 16 byte header.
-//
-// Nothing when those bytes end before the directory does — the caller's signal to read more. A
-// directory that is malformed rather than short throws.
-std::optional<std::vector<ResourceInfo>> parse_directory(std::span<const std::byte> buffer,
-                                                        std::uint32_t count)
-{
+// Shared by streams, borrowed blobs and lazy file mounts. Offsets are relative to the
+// start of this pack, including when the stream contains other objects before or after it.
+struct PackIndex {
     std::vector<ResourceInfo> catalog;
-    std::size_t cursor = 0;
+    std::vector<std::uint32_t> by_name;
+};
 
+PackIndex read_index(std::istream& in, std::uint64_t available = UINT64_MAX,
+                     std::uint64_t directory_limit = UINT64_MAX) {
+    char magic[sizeof(k_pack_magic)];
+    get_bytes(in, magic, sizeof magic);
+    if (std::memcmp(magic, k_pack_magic, sizeof magic) != 0)
+        throw std::runtime_error("resourced: not a resource pack");
+    if (get_u32(in) != ResourcePack::format_version)
+        throw std::runtime_error("resourced: unsupported resource pack version");
+    const auto count = get_u32(in);
+    PackIndex index;
+    std::uint64_t directory = 0;
     for (std::uint32_t i = 0; i < count; ++i) {
-        if (cursor + 4 > buffer.size()) return std::nullopt;
-        const std::uint32_t name_length = blob_u32(buffer.data() + cursor);
-        cursor += 4;
-
-        if (name_length > k_max_name_length)
-            throw std::runtime_error("resourced: resource name is too long");
-        if (cursor + name_length + 8 > buffer.size()) return std::nullopt;
-
+        const auto length = get_u32(in);
+        if (!length || length > k_max_name_length)
+            throw std::runtime_error("resourced: invalid resource name length");
+        directory += 12 + length;
+        if (directory > directory_limit)
+            throw std::runtime_error("resourced: directory too large");
         ResourceInfo entry;
-        entry.name.assign(reinterpret_cast<const char*>(buffer.data() + cursor), name_length);
-        cursor += name_length;
-
-        entry.size = blob_u64(buffer.data() + cursor);
-        cursor += 8;
+        entry.name.resize(length);
+        get_bytes(in, entry.name.data(), length);
+        entry.size = get_u64(in);
         entry.type = ResourceType::Embedded;
-
-        catalog.push_back(std::move(entry));
+        index.catalog.push_back(std::move(entry));
     }
-
-    return catalog;
+    std::uint64_t offset = 16 + directory;
+    for (auto& entry : index.catalog) {
+        if (offset > available || entry.size > available - offset)
+            throw std::runtime_error("resourced: invalid payload extent");
+        entry.offset = offset;
+        offset += entry.size;
+    }
+    index.by_name = make_name_index(index.catalog);
+    for (std::size_t i = 1; i < index.by_name.size(); ++i)
+        if (index.catalog[index.by_name[i-1]].name == index.catalog[index.by_name[i]].name)
+            throw std::runtime_error("resourced: duplicate resource name");
+    return index;
 }
 
 } // namespace
@@ -330,50 +321,21 @@ void ResourcePack::dump_to(std::ostream& out) const {
 }
 
 void ResourcePack::load(std::istream& in) {
-    char magic[sizeof(k_pack_magic)];
-    get_bytes(in, magic, sizeof(magic));
-    if (std::memcmp(magic, k_pack_magic, sizeof(magic)) != 0)
-        throw std::runtime_error("resourced: not a resource pack");
-
-    const std::uint32_t version = get_u32(in);
-    if (version != format_version)
-        throw std::runtime_error("resourced: unsupported resource pack version");
-
-    const std::uint32_t count = get_u32(in);
-
-    // The directory first, so the payload behind it can be read in one pass. Nothing is written
-    // into this pack until the whole thing has been read, so a broken pack leaves it as it was.
-    struct entry_header {
-        std::string name;
-        std::uint64_t size;
-    };
-
-    std::vector<entry_header> headers;
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const std::uint32_t name_length = get_u32(in);
-        if (name_length > k_max_name_length)
-            throw std::runtime_error("resourced: resource name is too long");
-
-        std::string name(name_length, '\0');
-        if (name_length) get_bytes(in, name.data(), name_length);
-
-        headers.push_back({ std::move(name), get_u64(in) });
-    }
-
-    constexpr std::uint64_t largest_holdable =
-        static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) / 2;
-
+    auto index = read_index(in);
     table_type parsed;
-    for (auto& header : headers) {
-        if (header.size > largest_holdable)
-            throw std::runtime_error("resourced: a resource is too large to hold in memory");
-
-        scl2::bytearray data(static_cast<std::size_t>(header.size));
-        if (header.size) get_bytes(in, data.data(), static_cast<std::size_t>(header.size));
-
-        parsed.insert(scl2::string(header.name), std::move(data));
+    for (auto& entry : index.catalog) {
+        // A stream need not be seekable. Grow only as actual payload bytes arrive.
+        scl2::bytearray data;
+        if (entry.size > std::vector<std::byte>{}.max_size())
+            throw std::runtime_error("resourced: resource too large");
+        while (data.size() < entry.size) {
+            const auto chunk = std::min<std::uint64_t>(entry.size - data.size(), 65536);
+            const auto start = data.size();
+            data.resize(start + static_cast<std::size_t>(chunk));
+            get_bytes(in, data.data() + start, static_cast<std::size_t>(chunk));
+        }
+        parsed.insert(std::move(entry.name), std::move(data));
     }
-
     entries_ = std::move(parsed);
 }
 
@@ -399,49 +361,13 @@ void ResourcePack::load(const scl2::bytearray& data) {
 std::optional<ResourceView> ResourceView::parse(std::span<const std::byte> blob) noexcept {
     try {
         if (blob.size() < 16) return std::nullopt;
-        if (std::memcmp(blob.data(), k_pack_magic, sizeof(k_pack_magic)) != 0) return std::nullopt;
-
-        const std::uint32_t version = blob_u32(blob.data() + 8);
-        if (version != ResourcePack::format_version) return std::nullopt;
-        const std::uint32_t count = blob_u32(blob.data() + 12);
-
-        std::vector<ResourceInfo> catalog;
-        catalog.reserve(std::min<std::uint32_t>(count, 1024));
-
-        std::uint64_t directory = 0;
-        std::size_t cursor = 16;
-        for (std::uint32_t i = 0; i < count; ++i) {
-            if (cursor + 4 > blob.size()) return std::nullopt;
-            const std::uint32_t name_length = blob_u32(blob.data() + cursor);
-            cursor += 4;
-
-            if (name_length > k_max_name_length) return std::nullopt;
-            if (cursor + name_length + 8 > blob.size()) return std::nullopt;
-
-            ResourceInfo entry;
-            entry.name.assign(reinterpret_cast<const char*>(blob.data() + cursor), name_length);
-            cursor += name_length;
-
-            entry.size = blob_u64(blob.data() + cursor);
-            cursor += 8;
-            entry.type = ResourceType::Embedded;
-
-            catalog.push_back(std::move(entry));
-            directory += 4 + name_length + 8;
-        }
-
-        // Offsets are not stored, so they are worked out here from the directory size.
-        std::uint64_t offset = 16 + directory;
-        for (auto& entry : catalog) {
-            entry.offset = offset;
-            offset += entry.size;
-        }
-        if (offset > blob.size()) return std::nullopt;
-
+        std::ispanstream in(std::span<const char>(
+            reinterpret_cast<const char*>(blob.data()), blob.size()));
+        auto index = read_index(in, blob.size());
         ResourceView view;
         view.blob_ = blob;
-        view.by_name_ = make_name_index(catalog);
-        view.catalog_ = std::move(catalog);
+        view.by_name_ = std::move(index.by_name);
+        view.catalog_ = std::move(index.catalog);
         return view;
     } catch (...) {
         // parse() promises not to throw, and the only things that can throw here are allocations.
@@ -491,7 +417,7 @@ bool ResourceManager::holds(const source_body& body, std::string_view name) {
 
     const auto& directory = std::get<DirectorySource>(body);
     std::filesystem::path path;
-    if (!join_within(directory.root, name, path)) return false;
+    if (!join_within(directory.root, name, path, directory.recursive)) return false;
 
     std::error_code ec;
     return std::filesystem::is_regular_file(path, ec) && !ec;
@@ -519,71 +445,47 @@ std::optional<scl2::bytearray> ResourceManager::read_from(const source_body& bod
     if (const auto* packed = std::get_if<PackedFileSource>(&body)) {
         const ResourceInfo* entry = find_in(packed->catalog, packed->by_name, name);
         if (!entry) return std::nullopt;
-        if (entry->size == 0) return scl2::bytearray{};
         // Read that one range out of the file; the rest of the pack is never touched.
-        return read_file_range(packed->file, entry->offset, static_cast<std::size_t>(entry->size));
+        return read_file_range(packed->file, entry->offset, entry->size);
     }
 
     const auto& directory = std::get<DirectorySource>(body);
     std::filesystem::path path;
-    if (!join_within(directory.root, name, path)) return std::nullopt;
+    if (!join_within(directory.root, name, path, directory.recursive)) return std::nullopt;
 
     // The size comes from the file system, so the read asks for exactly that many bytes rather
     // than for "everything" — read_file_range sizes its buffer up front.
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
     if (ec) return std::nullopt;
-    return read_file_range(path, 0, static_cast<std::size_t>(size));
+    return read_file_range(path, 0, size);
 }
 
 std::optional<ResourceManager::source_body> ResourceManager::open_packed_file(
     const std::filesystem::path& file)
 {
-    // The header first: it says how many entries there are, and nothing else is read until that is
-    // known.
-    const auto header = read_file_range(file, 0, 16);
-    if (!header || header->size() < 16) return std::nullopt;
-    if (std::memcmp(header->data(), k_pack_magic, sizeof(k_pack_magic)) != 0) return std::nullopt;
-    if (blob_u32(header->data() + 8) != ResourcePack::format_version) return std::nullopt;
-
-    const std::uint32_t count = blob_u32(header->data() + 12);
-
-    // The directory's length is not stored, so read a chunk and grow it until the whole directory
-    // fits. A short read means the file ended inside the directory, which is a broken pack.
-    constexpr std::size_t largest_chunk = 64u * 1024u * 1024u;
-    std::size_t chunk = 64u * 1024u;
-    std::optional<std::vector<ResourceInfo>> catalog;
-    for (;;) {
-        const auto buffer = read_file_range(file, 16, chunk);
-        if (!buffer) return std::nullopt;
-
-        catalog = parse_directory(*buffer, count);
-        if (catalog) break;
-
-        if (buffer->size() < chunk) return std::nullopt;
-        if (chunk >= largest_chunk) return std::nullopt;
-        chunk *= 4;
+    std::error_code ec;
+    auto absolute = std::filesystem::absolute(file, ec);
+    if (ec) return std::nullopt;
+    std::ifstream in(absolute, std::ios::binary | std::ios::ate);
+    const std::streamoff end = in.tellg();
+    if (end < 16 || !in.seekg(0)) return std::nullopt;
+    try {
+        auto index = read_index(in, static_cast<std::uint64_t>(end), 64u * 1024u * 1024u);
+        return PackedFileSource{std::move(absolute), std::move(index.catalog), std::move(index.by_name)};
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
     }
+}
 
-    PackedFileSource packed;
-    packed.file = file;
-    packed.catalog = std::move(*catalog);
-    packed.by_name = make_name_index(packed.catalog);
-
-    // Offsets in the file: the payload starts where the directory ends.
-    std::uint64_t directory = 0;
-    for (const auto& entry : packed.catalog) directory += 4 + entry.name.size() + 8;
-
-    std::uint64_t offset = 16 + directory;
-    for (auto& entry : packed.catalog) {
-        entry.offset = offset;
-        offset += entry.size;
-    }
-
-    return source_body{ std::move(packed) };
+const ResourceManager::source_type* ResourceManager::protected_source(std::string_view name) const {
+    for (const auto& source : sources_)
+        if (source.protected_names.contains(name)) return &source;
+    return nullptr;
 }
 
 const ResourceManager::source_type* ResourceManager::find_source(std::string_view name) const {
+    if (const auto* owner = protected_source(name)) return owner;
     // From the last mounted backwards: the newest mount is the one that gets to answer.
     for (auto it = sources_.rbegin(); it != sources_.rend(); ++it) {
         if (holds(it->body, name)) return &*it;
@@ -601,20 +503,24 @@ ResourceManager::~ResourceManager() {
 
 SINGLE_INSTANCE_IMPL(ResourceManager)
 
-bool ResourceManager::_mount(std::string_view source, ResourcePack pack) {
-    for (const auto& mounted : sources_) {
+bool ResourceManager::mount_memory(std::string_view source, source_body body, ResourceMountOptions options) {
+    for (const auto& mounted : sources_)
         if (std::string_view(mounted.name) == source) return false;
+    std::set<std::string, std::less<>> names;
+    for (const auto name : options.protected_names) {
+        if (protected_source(name) || !holds(body, name)) return false;
+        names.emplace(name);
     }
-    sources_.push_back({ scl2::string{ source }, ResourceType::Embedded, std::move(pack) });
+    sources_.push_back({scl2::string{source}, ResourceType::Embedded, std::move(body), std::move(names)});
     return true;
 }
 
-bool ResourceManager::_mount(std::string_view source, ResourceView view) {
-    for (const auto& mounted : sources_) {
-        if (std::string_view(mounted.name) == source) return false;
-    }
-    sources_.push_back({ scl2::string{ source }, ResourceType::Embedded, std::move(view) });
-    return true;
+bool ResourceManager::_mount(std::string_view source, ResourcePack pack, ResourceMountOptions options) {
+    return mount_memory(source, std::move(pack), std::move(options));
+}
+
+bool ResourceManager::_mount(std::string_view source, ResourceView view, ResourceMountOptions options) {
+    return mount_memory(source, std::move(view), std::move(options));
 }
 
 bool ResourceManager::_mount_directory(std::string_view source,
@@ -653,7 +559,7 @@ bool ResourceManager::_unmount(std::string_view source) {
                                  [source](const source_type& mounted) {
                                      return std::string_view(mounted.name) == source;
                                  });
-    if (it == sources_.end()) return false;
+    if (it == sources_.end() || !it->protected_names.empty()) return false;
     sources_.erase(it);
     return true;
 }
@@ -697,7 +603,7 @@ std::optional<ResourceInfo> ResourceManager::_info(std::string_view name) const 
     } else {
         const auto& directory = std::get<DirectorySource>(source->body);
         std::filesystem::path path;
-        if (!join_within(directory.root, name, path)) return std::nullopt;
+        if (!join_within(directory.root, name, path, directory.recursive)) return std::nullopt;
 
         std::error_code ec;
         const auto size = std::filesystem::file_size(path, ec);
@@ -711,6 +617,7 @@ std::optional<ResourceInfo> ResourceManager::_info(std::string_view name) const 
     }
     if (!found) return std::nullopt;
 
+    found->overridable = !source->protected_names.contains(name);
     found->source = source->name;
     found->type = source->type;
     return found;
@@ -723,6 +630,7 @@ std::vector<scl2::string> ResourceManager::_names() const {
     // Walking backwards means a name is reported by the source that would answer for it.
     for (auto it = sources_.rbegin(); it != sources_.rend(); ++it) {
         for (auto& name : list(it->body)) {
+            if (const auto* owner = protected_source(name); owner && owner != &*it) continue;
             if (seen.insert(name).second) out.push_back(std::move(name));
         }
     }
@@ -763,20 +671,29 @@ ResourceManager& manager() {
 bool has_manager() noexcept { return ResourceManager::hasInstance(); }
 
 bool mount_builtin(std::span<const std::byte> pack, std::string_view source) {
+    return mount_builtin(pack, source, {});
+}
+
+bool mount_builtin(std::span<const std::byte> pack, std::string_view source, ResourceMountOptions options) {
     require_registry();
-    const auto parsed = ResourceView::parse(pack);
-    if (!parsed) return false;
-    return ResourceManager::mount(source, *parsed);
+    auto parsed = ResourceView::parse(pack);
+    return parsed && ResourceManager::mount(source, std::move(*parsed), std::move(options));
 }
 
 bool mount(std::string_view source, ResourcePack pack) {
-    require_registry();
-    return ResourceManager::mount(source, std::move(pack));
+    return mount(source, std::move(pack), {});
+}
+
+bool mount(std::string_view source, ResourcePack pack, ResourceMountOptions options) {
+    return ResourceManager::mount(source, std::move(pack), std::move(options));
 }
 
 bool mount(std::string_view source, ResourceView view) {
-    require_registry();
-    return ResourceManager::mount(source, view);
+    return mount(source, std::move(view), {});
+}
+
+bool mount(std::string_view source, ResourceView view, ResourceMountOptions options) {
+    return ResourceManager::mount(source, std::move(view), std::move(options));
 }
 
 bool mount_directory(std::string_view source, const std::filesystem::path& directory,
@@ -842,6 +759,15 @@ std::optional<std::string> text(std::string_view name) {
 #if SCL2_RESOURCED_WINDOWS
 
 namespace {
+
+std::uint8_t at(const std::byte* p) { return std::to_integer<std::uint8_t>(p[0]); }
+
+std::uint32_t blob_u32(const std::byte* p) {
+    return static_cast<std::uint32_t>(at(p))
+         | (static_cast<std::uint32_t>(at(p + 1)) << 8)
+         | (static_cast<std::uint32_t>(at(p + 2)) << 16)
+         | (static_cast<std::uint32_t>(at(p + 3)) << 24);
+}
 
 // An .ico or .cur begins with an ICONDIR: reserved (must be 0), then the type. Distinguishing it
 // from a bare image block is what lets one entry point accept either.

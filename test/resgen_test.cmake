@@ -1,0 +1,28 @@
+set(work "${CMAKE_CURRENT_BINARY_DIR}/resgen-fixtures")
+foreach(dir IN ITEMS first second conflict)
+    file(MAKE_DIRECTORY "${work}/${dir}")
+endforeach()
+file(WRITE "${work}/first/z" "last")
+file(WRITE "${work}/first/图标" "icon")
+file(WRITE "${work}/second/图标" "icon")
+file(WRITE "${work}/second/z" "last")
+foreach(dir IN ITEMS first second)
+    execute_process(COMMAND "${TOOL}" --pack "${work}/${dir}.pack" "${work}/${dir}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${work}/first.pack" "${work}/second.pack"
+                COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${TOOL}" "${work}/first" "${work}/out.hpp" "${work}/out.cpp" fixtures
+                COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${work}/out.hpp" header)
+string(FIND "${header}" [=[\345\233\276\346\240\207]=] escaped)
+if(escaped EQUAL -1)
+    message(FATAL_ERROR "UTF-8 identifier value was not preserved")
+endif()
+file(WRITE "${work}/conflict/a-b" "1")
+file(WRITE "${work}/conflict/a_b" "2")
+execute_process(COMMAND "${TOOL}" "${work}/conflict" "${work}/bad.hpp" "${work}/bad.cpp" fixtures
+                RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+if(status EQUAL 0 OR NOT diagnostic MATCHES "a-b and a_b")
+    message(FATAL_ERROR "Expected a diagnostic identifying both conflicting paths")
+endif()

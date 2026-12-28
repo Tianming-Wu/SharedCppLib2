@@ -64,6 +64,34 @@ if (const auto bytes = res.view(myapp_resources::k_app_ico))
     scl2::set_window_icon(hwnd, scl2::to_hicon(*bytes, 32, 32));
 ```
 
+## 指定不可覆盖的资源
+
+默认仍然后挂载者优先。应用可以在挂载可信内存资源时指定需要保护的名字。
+
+```cpp
+scl2::ResourceManager manager;
+if (!scl2::res::mount_builtin(app::resources(), "builtin",
+        {.protected_names = {app::k_policy_json, app::k_boot_lua}}))
+    throw std::runtime_error("Cannot mount required application resources");
+
+scl2::res::mount_pack_file("theme", "theme.pack");
+scl2::res::mount_directory("user", "overrides");
+```
+
+保护名单由应用代码提供。v1 包格式不包含权限字段，外置包和目录无法自行声明保护。
+`res::mount_builtin` 和接收自有包或借用视图的 `res::mount` 支持该选项。
+名单中的字符串需有效到挂载调用结束，管理器会复制名字。借用的包数据必须始终有效且不可变。
+建议用程序内置的静态数据或自有包保存受保护内容。
+
+名单中任一名字缺失或已被其他来源保护，整次挂载都会失败。应用应检查结果，失败时停止加载用户配置。
+无论挂载顺序如何，受保护的名字都优先从指定来源读取。`info(name)->overridable` 可查询覆盖策略。
+名字按字节精确匹配，区分大小写，不展开通配符或文件系统别名。包含受保护资源的来源拒绝
+`unmount`。应用显式调用 `ResourceManager::clear()` 会清空整个注册表及其保护策略。
+
+目录的 `recursive=false` 同时限制枚举和查询。外置包按绝对路径读取，挂载时检查载荷范围，
+后续读取不完整会失败，不会改用低优先级来源。替换包文件后应重新挂载。
+`resgen` 按 UTF-8 路径排序，生成的常量重名时会报告两个冲突路径。
+
 ## 模型
 
 ### 来源
